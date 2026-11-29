@@ -100,7 +100,9 @@ function Bars(p) { // horizontal bar list
   return html`<div class="hbars">${p.items.map(function (i) { return html`<div class="hb"><span class="hb-l">${i[0]}</span><div class="hb-t"><div class=${cls('hb-f', i[1] < 0 && 'neg')} style=${{ width: (Math.abs(i[1]) / max * 100).toFixed(1) + '%' }}></div></div><span class="hb-v">${p.fmt ? p.fmt(i[1]) : N(i[1])}</span></div>`; })}</div>`;
 }
 function Tabs(p) {
-  return html`<div class="subtabs" role="tablist">${p.tabs.map(function (t) { return html`<button role="tab" class=${cls('st', p.value === t[0] && 'on')} onClick=${function () { p.onChange(t[0]); }}>${t[1]}${t[2] ? html`<span class="badge">${t[2]}</span>` : ''}</button>`; })}</div>`;
+  var ref = useRef(null);
+  useEffect(function () { var el = ref.current && ref.current.querySelector('.st.on'); if (el && el.scrollIntoView) el.scrollIntoView({ inline: 'center', block: 'nearest' }); }, [p.value]);
+  return html`<div class="subtabs" role="tablist" ref=${ref}>${p.tabs.map(function (t) { return html`<button role="tab" class=${cls('st', p.value === t[0] && 'on')} onClick=${function () { p.onChange(t[0]); }}>${t[1]}${t[2] ? html`<span class="badge">${t[2]}</span>` : ''}</button>`; })}</div>`;
 }
 function Modal(p) {
   return html`<div class="ovl" onClick=${p.onClose}><div class=${cls('modal', p.wide && 'wide')} onClick=${function (e) { e.stopPropagation(); }} role="dialog" aria-modal="true">
