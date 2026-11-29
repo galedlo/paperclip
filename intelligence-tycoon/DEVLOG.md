@@ -55,7 +55,17 @@ Slechte beslissingen hebben dus echte gevolgen, en een redelijke strategie groei
 
 Invarianten: geen NaN of Infinity, geen dubbele of weesachtige compute-toewijzing, geen negatieve voorraden of gebruikers, gebruikers ≤ markt, en geen economische explosie.
 
-LONGRUN_RESULTS
+| Run | Resultaat |
+|---|---|
+| Passief 10 jaar (tot 2021) | geen problemen; 10 concurrenten actief, frontier 0,87 |
+| Passief 50 jaar (tot 2061) | geen problemen; 16 actief, 52 gegenereerde GPU's, benchmarkgeneratie 8 |
+| Passief 100 jaar (tot 2111) | geen problemen; 16 actief, frontier 1,91 |
+| Passief 500 jaar (tot 2511) | geen problemen; 16 actief van 32 ooit opgerichte concurrenten, frontier 3,44, 727 gegenereerde GPU's, benchmarkgeneratie 15; ~294 s rekentijd (~0,6 s per gesimuleerd jaar, ook na 200 jaar niet trager) |
+| Actief 10 / 50 / 100 jaar | geen invariant-schendingen; 71–97 van de 104 technologieën onderzocht |
+
+De passieve speler gebruikt `noBankrupt` (debugvlag), zodat de wereld kan doorlopen.
+
+De actieve speler is een simpele automatische bot met automatiseringsregels, onderzoek, jaarlijkse training, releases, platform en API. Hij gaat in alle drie de runs herhaaldelijk failliet: hij neemt te veel personeel aan, koopt te veel hardware en traint kleine modellen. De test laat hem na elk faillissement met €1 mln doorspelen om de late-game-systemen te blijven belasten. Dit is geen bewijs dat late-game-groei haalbaar is, alleen dat de systemen stabiel blijven.
 
 ### `node test/calib.js`
 
