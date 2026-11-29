@@ -1,5 +1,9 @@
 # Intelligence Tycoon
 
+**Standaardversie (simpel):** `lite/` (engine.js, ui.js, style.css) → `node lite/build.js` → `dist/intelligence-tycoon.html`. Vier tabbladen, trainen met één knop, opdrachten, licenties, eigen AI-app, 13 onderzoeken. Test: `node test/lite-ui.js`.
+
+**Uitgebreide versie:** de oorspronkelijke diepe simulatie hieronder, gebouwd met `node build.js` naar `dist/intelligence-tycoon-advanced*.html`.
+
 Een technologie- en bedrijfssimulator die volledig in de browser draait (React + htm via CDN, geen build-stap of backend). Je begint in januari 2012 met €5.000, één pc en een thuiskantoor, en bouwt een bedrijf dat AI-modellen traint, platforms en API's verkoopt, chips ontwerpt, datacenters en fabrieken bouwt en concurreert met twaalf fictieve bedrijven.
 
 ## Spelen

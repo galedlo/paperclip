@@ -1,7 +1,7 @@
 // Headless browser test: serves CDN libs from node_modules, drives the UI.
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
-const file = path.join(__dirname, '..', 'dist', 'intelligence-tycoon-standalone.html');
+const defaultFile = path.join(__dirname, '..', 'dist', 'intelligence-tycoon-advanced-standalone.html');
 const libs = {
   'react.production.min.js': 'node_modules/react/umd/react.production.min.js',
   'react-dom.production.min.js': 'node_modules/react-dom/umd/react-dom.production.min.js',
@@ -20,7 +20,7 @@ module.exports = async function open(opts = {}) {
     if (u.startsWith('file:')) return route.continue();
     return route.fulfill({ body: '', contentType: 'text/css' }); // fonts offline
   });
-  await page.goto('file://' + file);
+  await page.goto('file://' + (opts.file || defaultFile));
   return { browser, page, errors };
 };
 if (require.main === module) (async () => {

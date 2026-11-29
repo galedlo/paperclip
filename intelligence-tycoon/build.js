@@ -26,11 +26,11 @@ ${ui}
 </script>`;
 fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
 // artifact version: page content only (the artifact host wraps it in a document skeleton)
-fs.writeFileSync(path.join(root, 'dist', 'intelligence-tycoon.html'), head + '\n' + body);
+fs.writeFileSync(path.join(root, 'dist', 'intelligence-tycoon-advanced.html'), head + '\n' + body);
 // standalone version: full HTML document
-fs.writeFileSync(path.join(root, 'dist', 'intelligence-tycoon-standalone.html'), `<!doctype html>
+fs.writeFileSync(path.join(root, 'dist', 'intelligence-tycoon-advanced-standalone.html'), `<!doctype html>
 <html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 ${head}</head><body>
 ${body}
 </body></html>`);
-console.log('built', (fs.statSync(path.join(root, 'dist', 'intelligence-tycoon.html')).size / 1024).toFixed(0) + ' KB');
+console.log('built', (fs.statSync(path.join(root, 'dist', 'intelligence-tycoon-advanced.html')).size / 1024).toFixed(0) + ' KB');
