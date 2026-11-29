@@ -2061,6 +2061,9 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     offers.forEach(function (o) { o.c.apiShare = Math.exp(U(o)) / den; o.c.apiRev = tam * o.c.apiShare; });
     if (!mine) { a.share = 0; return res; }
     var share = Math.exp(U(mine) + (a.rate - 1) * 0.15 - (a.prepaid ? 0.25 : 0) + (S.rep.openSource - 50) / 200 + (a.sla ? 0.15 : 0)) * (a.aware || 0.1) / den;
+    var dqN = mine.q - IT.segExpect(S, seg);
+    var niche = mine.price <= ref * 0.6 ? 0.0012 * IT.sigmoid(3 * (dqN + 1.2)) * (1 + (a.aware || 0)) : 0;
+    share = Math.max(share, niche);
     a.share = IT.lerp(a.share || 0, share, 0.05);
     var spend = tam * a.share * (1 + (a.viral || 0));
     // developers spend a share of their budget; cheaper tokens mean more volume, not more euros
@@ -2508,9 +2511,11 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
       if (kd.k === 'model') {
         var cat = catFor[name] || 'lang';
         // clients judge on a task-appropriate benchmark generation, not on the frontier one
-        var gen = IT.clamp(Math.round(IT.rrange(S, -0.4, 0.9) + Math.log10(scale) * 0.8 + (y - 2012) * 0.12), 0, IT.benchGen(S, cat));
+        var gen = IT.clamp(Math.round(IT.rrange(S, -0.4, 0.9) + Math.log10(scale) * 0.8 + (y - 2012) * 0.08), 0, Math.max(0, IT.benchGen(S, cat) - 2));
         var bs = best ? (IT.scoreFor(S, best.skills[cat], cat, gen) || 0) : 25;
         var req = IT.clamp(Math.round(bs + IT.rrange(S, -15, 22)), 15, 97);
+        if (!best) req = IT.rint(S, 20, 40);
+        else if (scale < 15 && gen <= 1 && IT.chance(S, 0.4)) req = IT.clamp(Math.min(req, Math.round(bs - IT.rint(S, 1, 10))), 10, 97);
         o.cat = cat; o.req = req; o.gen = gen; o.deadline = IT.rint(S, 40, 150); o.pay = Math.round(1200 * mag * (1 + req / 50)); o.pen = Math.round(o.pay * 0.3);
         if (cat === 'vision') o.pay = Math.round(o.pay * 1.3);
       } else if (kd.k === 'data') {
@@ -3739,7 +3744,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     IT.initComps(S);
     var home = { id: IT.uid(S, 'b'), type: 'home', loc: o.loc || 'nl', name: 'Thuiskantoor', rent: 0, deposit: 0, since: 0 };
     S.buildings.push(home);
-    var start = { id: IT.uid(S, 's'), name: 'Eerste pc (GX 560)', spec: { chassis: 'tower', cpu: 'c4', ram: 16, gpu: 'gx560', ngpu: 1, storage: 'hdd2', nstorage: 1, psu: 'p650', nic: 'n1' }, bld: home.id, cond: 0.92, bought: 0, cost: 700, book: 350, watts: 330, vram: 1, link: 'pcie', space: 1, laneF: 1, assign: 'idle', broken: 0, ready: 0, used: true };
+    var start = { id: IT.uid(S, 's'), name: 'Eerste pc (GX 680)', spec: { chassis: 'tower', cpu: 'c4', ram: 16, gpu: 'gx680', ngpu: 1, storage: 'hdd2', nstorage: 1, psu: 'p650', nic: 'n1' }, bld: home.id, cond: 0.92, bought: 0, cost: 900, book: 450, watts: 380, vram: 2, link: 'pcie', space: 1, laneF: 1, assign: 'idle', broken: 0, ready: 0, used: true };
     S.systems.push(start);
     S.datasets.push({ id: IT.uid(S, 'd'), name: 'OpenText Public Domain', dom: 'text', tokens: 1.5e8, q: 0.45, div: 0.6, con: 0.05, rel: 0.55, source: 'publiek', monthly: 0, legal: 0, created: 0, resellable: false });
     IT.genDataMarket(S); IT.refreshCandidates(S); IT.genContracts(S);
@@ -4092,7 +4097,7 @@ function Bars(p) { // horizontal bar list
 }
 function Tabs(p) {
   var ref = useRef(null);
-  useEffect(function () { var el = ref.current && ref.current.querySelector('.st.on'); if (el && el.scrollIntoView) el.scrollIntoView({ inline: 'center', block: 'nearest' }); }, [p.value]);
+  useEffect(function () { var c = ref.current, el = c && c.querySelector('.st.on'); if (el) c.scrollLeft = Math.max(0, el.offsetLeft - (c.clientWidth - el.offsetWidth) / 2); }, [p.value]);
   return html`<div class="subtabs" role="tablist" ref=${ref}>${p.tabs.map(function (t) { return html`<button role="tab" class=${cls('st', p.value === t[0] && 'on')} onClick=${function () { p.onChange(t[0]); }}>${t[1]}${t[2] ? html`<span class="badge">${t[2]}</span>` : ''}</button>`; })}</div>`;
 }
 function Modal(p) {
@@ -5449,7 +5454,7 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
     UI.S = S;
     UI.refresh = function () { ver[1](function (v) { return v + 1; }); };
     UI.toast = function (msg, kind) { var id = Math.random(); toasts[1](function (t) { return t.concat([{ id: id, msg: msg, kind: kind }]).slice(-3); }); setTimeout(function () { toasts[1](function (t) { return t.filter(function (x) { return x.id !== id; }); }); }, 3200); };
-    UI.go = function (s, t) { scr[1](s); if (t) { var n = Object.assign({}, sub[0]); n[s] = t; sub[1](n); } var m = document.querySelector('main'); if (m) m.scrollTop = 0; window.scrollTo(0, 0); };
+    UI.go = function (s, t) { scr[1](s); if (t) { var n = Object.assign({}, sub[0]); n[s] = t; sub[1](n); } var m = document.querySelector('main'); if (m) m.scrollTop = 0; };
     UI.setGame = function (x) { if (x) x.speed = 0; gs[1](x); scr[1]('home'); };
     var speedRef = useRef(0);
     // fixed-timestep simulation decoupled from frame rate; UI re-renders throttled for battery life

@@ -101,7 +101,7 @@ function Bars(p) { // horizontal bar list
 }
 function Tabs(p) {
   var ref = useRef(null);
-  useEffect(function () { var el = ref.current && ref.current.querySelector('.st.on'); if (el && el.scrollIntoView) el.scrollIntoView({ inline: 'center', block: 'nearest' }); }, [p.value]);
+  useEffect(function () { var c = ref.current, el = c && c.querySelector('.st.on'); if (el) c.scrollLeft = Math.max(0, el.offsetLeft - (c.clientWidth - el.offsetWidth) / 2); }, [p.value]);
   return html`<div class="subtabs" role="tablist" ref=${ref}>${p.tabs.map(function (t) { return html`<button role="tab" class=${cls('st', p.value === t[0] && 'on')} onClick=${function () { p.onChange(t[0]); }}>${t[1]}${t[2] ? html`<span class="badge">${t[2]}</span>` : ''}</button>`; })}</div>`;
 }
 function Modal(p) {

@@ -7,6 +7,7 @@
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+html { position: fixed; inset: 0; padding: 0 !important; } body { position: fixed; inset: 0; margin: 0; }
 body { background: var(--bg); color: var(--fg); font: 14px/1.4 var(--f-ui); -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none; }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 30; background: var(--panel); }
 button, input, select, textarea { font: inherit; color: inherit; }

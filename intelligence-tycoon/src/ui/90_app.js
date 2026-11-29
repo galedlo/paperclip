@@ -164,7 +164,7 @@
     UI.S = S;
     UI.refresh = function () { ver[1](function (v) { return v + 1; }); };
     UI.toast = function (msg, kind) { var id = Math.random(); toasts[1](function (t) { return t.concat([{ id: id, msg: msg, kind: kind }]).slice(-3); }); setTimeout(function () { toasts[1](function (t) { return t.filter(function (x) { return x.id !== id; }); }); }, 3200); };
-    UI.go = function (s, t) { scr[1](s); if (t) { var n = Object.assign({}, sub[0]); n[s] = t; sub[1](n); } var m = document.querySelector('main'); if (m) m.scrollTop = 0; window.scrollTo(0, 0); };
+    UI.go = function (s, t) { scr[1](s); if (t) { var n = Object.assign({}, sub[0]); n[s] = t; sub[1](n); } var m = document.querySelector('main'); if (m) m.scrollTop = 0; };
     UI.setGame = function (x) { if (x) x.speed = 0; gs[1](x); scr[1]('home'); };
     var speedRef = useRef(0);
     // fixed-timestep simulation decoupled from frame rate; UI re-renders throttled for battery life

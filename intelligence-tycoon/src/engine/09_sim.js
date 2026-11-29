@@ -34,7 +34,7 @@
     IT.initComps(S);
     var home = { id: IT.uid(S, 'b'), type: 'home', loc: o.loc || 'nl', name: 'Thuiskantoor', rent: 0, deposit: 0, since: 0 };
     S.buildings.push(home);
-    var start = { id: IT.uid(S, 's'), name: 'Eerste pc (GX 560)', spec: { chassis: 'tower', cpu: 'c4', ram: 16, gpu: 'gx560', ngpu: 1, storage: 'hdd2', nstorage: 1, psu: 'p650', nic: 'n1' }, bld: home.id, cond: 0.92, bought: 0, cost: 700, book: 350, watts: 330, vram: 1, link: 'pcie', space: 1, laneF: 1, assign: 'idle', broken: 0, ready: 0, used: true };
+    var start = { id: IT.uid(S, 's'), name: 'Eerste pc (GX 680)', spec: { chassis: 'tower', cpu: 'c4', ram: 16, gpu: 'gx680', ngpu: 1, storage: 'hdd2', nstorage: 1, psu: 'p650', nic: 'n1' }, bld: home.id, cond: 0.92, bought: 0, cost: 900, book: 450, watts: 380, vram: 2, link: 'pcie', space: 1, laneF: 1, assign: 'idle', broken: 0, ready: 0, used: true };
     S.systems.push(start);
     S.datasets.push({ id: IT.uid(S, 'd'), name: 'OpenText Public Domain', dom: 'text', tokens: 1.5e8, q: 0.45, div: 0.6, con: 0.05, rel: 0.55, source: 'publiek', monthly: 0, legal: 0, created: 0, resellable: false });
     IT.genDataMarket(S); IT.refreshCandidates(S); IT.genContracts(S);

@@ -424,6 +424,9 @@
     offers.forEach(function (o) { o.c.apiShare = Math.exp(U(o)) / den; o.c.apiRev = tam * o.c.apiShare; });
     if (!mine) { a.share = 0; return res; }
     var share = Math.exp(U(mine) + (a.rate - 1) * 0.15 - (a.prepaid ? 0.25 : 0) + (S.rep.openSource - 50) / 200 + (a.sla ? 0.15 : 0)) * (a.aware || 0.1) / den;
+    var dqN = mine.q - IT.segExpect(S, seg);
+    var niche = mine.price <= ref * 0.6 ? 0.0012 * IT.sigmoid(3 * (dqN + 1.2)) * (1 + (a.aware || 0)) : 0;
+    share = Math.max(share, niche);
     a.share = IT.lerp(a.share || 0, share, 0.05);
     var spend = tam * a.share * (1 + (a.viral || 0));
     // developers spend a share of their budget; cheaper tokens mean more volume, not more euros

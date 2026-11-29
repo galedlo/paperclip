@@ -288,9 +288,11 @@
       if (kd.k === 'model') {
         var cat = catFor[name] || 'lang';
         // clients judge on a task-appropriate benchmark generation, not on the frontier one
-        var gen = IT.clamp(Math.round(IT.rrange(S, -0.4, 0.9) + Math.log10(scale) * 0.8 + (y - 2012) * 0.12), 0, IT.benchGen(S, cat));
+        var gen = IT.clamp(Math.round(IT.rrange(S, -0.4, 0.9) + Math.log10(scale) * 0.8 + (y - 2012) * 0.08), 0, Math.max(0, IT.benchGen(S, cat) - 2));
         var bs = best ? (IT.scoreFor(S, best.skills[cat], cat, gen) || 0) : 25;
         var req = IT.clamp(Math.round(bs + IT.rrange(S, -15, 22)), 15, 97);
+        if (!best) req = IT.rint(S, 20, 40);
+        else if (scale < 15 && gen <= 1 && IT.chance(S, 0.4)) req = IT.clamp(Math.min(req, Math.round(bs - IT.rint(S, 1, 10))), 10, 97);
         o.cat = cat; o.req = req; o.gen = gen; o.deadline = IT.rint(S, 40, 150); o.pay = Math.round(1200 * mag * (1 + req / 50)); o.pen = Math.round(o.pay * 0.3);
         if (cat === 'vision') o.pay = Math.round(o.pay * 1.3);
       } else if (kd.k === 'data') {
