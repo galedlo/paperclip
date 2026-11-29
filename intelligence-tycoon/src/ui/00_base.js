@@ -106,7 +106,7 @@ function Tabs(p) {
 }
 function Modal(p) {
   return html`<div class="ovl" onClick=${p.onClose}><div class=${cls('modal', p.wide && 'wide')} onClick=${function (e) { e.stopPropagation(); }} role="dialog" aria-modal="true">
-    <div class="m-h"><b>${p.title}</b><button class="x" onClick=${p.onClose} aria-label="Sluiten">✕</button></div>
+    <div class="m-h"><b>${p.title}</b><span class="row nowrap">${p.headAction}<button class="x" onClick=${p.onClose} aria-label="Sluiten">✕</button></span></div>
     <div class="m-b">${p.children}</div>
     ${p.footer && html`<div class="m-f">${p.footer}</div>`}
   </div></div>`;

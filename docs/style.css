@@ -135,7 +135,7 @@ select.inp { padding-right: 4px; }
 .modal.wide { width: min(860px, 100%); }
 .m-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .x { background: none; border: 0; font-size: 18px; min-width: 40px; min-height: 40px; color: var(--muted); }
-.m-b { padding: 12px; overflow-y: auto; display: grid; gap: 10px; -webkit-overflow-scrolling: touch; }
+.m-b { flex: 1 1 auto; min-height: 0; padding: 12px; overflow-y: auto; display: grid; gap: 10px; -webkit-overflow-scrolling: touch; }
 .m-f { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
 .toasts { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + var(--nav-pad) + 10px); z-index: 60; display: grid; gap: 6px; width: min(420px, calc(100% - 32px)); pointer-events: none; }
 .toast { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; font-size: 13px; box-shadow: 0 6px 20px rgba(0, 0, 0, .4); }

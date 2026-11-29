@@ -96,16 +96,19 @@
     </div>`;
   }
   function TierEdit(p) {
-    var S = UI.S, t = p.t, _ = useState(0), force = function () { _[1](_[0] + 1); };
+    // every change is applied to the subscription immediately
+    var S = UI.S, t = p.t, _ = useState(0), force = function () { IT.resolveAll(S, true); UI.refresh(); _[1](_[0] + 1); };
     var set = function (k, v) { t[k] = v; force(); }, setL = function (k, v) { t.lim[k] = v; force(); }, setA = function (k, v) { t.assign[k] = v; force(); }, setR = function (k, v) { t.assign.rules[k] = v; force(); };
     var models = IT.playerModels(S, true);
     var preview = IT.resolveTier(S, t);
     var pv = preview.join() !== t.resolved.join() ? IT.previewAssign(S, t, preview) : null;
     var feats = D.features.filter(function (f) { return S.platform.feats[f.id]; });
-    return html`<${Modal} title=${'Abonnement: ' + t.name} wide onClose=${function () { IT.resolveAll(S, true); p.onClose(); UI.refresh(); }} footer=${html`
+    var close = function () { IT.resolveAll(S, true); p.onClose(); UI.refresh(); UI.toast('Abonnement opgeslagen.', 'good'); };
+    return html`<${Modal} title=${'Abonnement: ' + t.name} wide onClose=${close} headAction=${html`<${Btn} small kind="pri" onClick=${close}>Opslaan & sluiten</${Btn}>`} footer=${html`
       <${Btn} kind="pri" onClick=${function () { IT.resolveAll(S, true); p.onClose(); UI.refresh(); UI.toast('Opgeslagen.', 'good'); }}>Opslaan</${Btn}>
       <${Btn} onClick=${function () { act(function () { return IT.rollbackTier(S, t) ? { ok: true, msg: 'Teruggezet naar vorige modellen.' } : { ok: false, msg: 'Geen eerdere toewijzing.' }; }); }}>Rollback</${Btn}>
       <${Btn} kind="warn" onClick=${function () { S.platform.tiers = S.platform.tiers.filter(function (x) { return x !== t; }); p.onClose(); UI.refresh(); }}>Verwijderen</${Btn}>`}>
+      <p class="muted small">Wijzigingen worden direct toegepast.</p>
       <div class="formgrid">
         <${Field} label="Naam"><${Txt} value=${t.name} onChange=${function (v) { set('name', v); }} /></${Field}>
         <${Field} label="Soort"><${Sel} value=${t.kind} onChange=${function (v) { set('kind', v); }} options=${Object.keys(IT.tierKinds).map(function (k) { return [k, IT.tierKinds[k]]; })} /></${Field}>
