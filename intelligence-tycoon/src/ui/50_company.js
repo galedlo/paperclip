@@ -74,6 +74,10 @@
     var c = S.contracts;
     var desc = function (o) { return o.kind === 'model' || o.kind === 'enterprise' ? (D.benchCats.find(function (b) { return b.id === o.cat; }) || {}).name + ' ≥ ' + o.req + ' (' + IT.benchGenName(o.gen || 0) + ')' : o.kind === 'data' ? D.domainNames[o.dom] + ' ≥ ' + IT.fmtTok(o.tokens) + ', kwaliteit ≥ ' + P(o.q) : o.kind === 'compute' ? o.tflops + ' TFLOPS FP32, ' + o.days + ' dagen' : o.kind === 'optimize' ? 'Algemeen ≥ ' + o.req + ', ≤ €' + o.maxCost + '/M' : o.days + ' dagen werk door de oprichter'; };
     return html`<div>
+      <${Sec} title="Freelance werk">
+        <p class="muted small">Altijd beschikbaar: werk als oprichter voor klanten. Tarief ${E(IT.freelanceRate(S))}/dag (stijgt met je AI-vaardigheid). Onderzoek staat zolang stil.</p>
+        <div class="row wrap">${[7, 14, 30].map(function (d) { return html`<${Btn} kind=${d === 7 ? 'pri' : ''} onClick=${function () { act(function () { return IT.startFreelance(S, d); }); }}>${d} dagen · ${E(IT.freelanceRate(S) * d)}</${Btn}>`; })}</div>
+      </${Sec}>
       <${Sec} title=${'Lopend (' + c.active.length + ')'}>
         ${c.active.map(function (o) { return html`<div class="card"><div class="row between"><b>${o.name}</b><span>${o.monthly ? E(o.monthly) + '/mnd' : E(o.pay)}</span></div><div class="muted small">${o.client} · ${desc(o)} · ${o.running ? 'loopt tot ' + IT.fmtDate(o.end) : o.kind === 'consult' ? o.left + ' dagen resterend' : 'deadline ' + IT.fmtDate(o.due) + ' (boete ' + E(o.pen) + ')'}</div>
           ${!o.running && o.kind !== 'consult' && html`<${Btn} small kind="pri" onClick=${function () { st[1](o); sel[1]([]); }}>Opleveren</${Btn}>`}</div>`; })}

@@ -166,6 +166,8 @@ select.inp { padding-right: 4px; }
 @media (pointer: coarse) { :root { --nav-pad: max(env(safe-area-inset-bottom, 0px), 26px); } }
 @media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) { :root { --nav-pad: max(env(safe-area-inset-bottom, 0px), 14px); } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.nextstep { border-color: var(--acc2); background: #14212c; }
+.nextstep span { font-size: 14px; }
 </style>
 <div id="root"><div style="padding:40px 16px;color:#8597a6;font-family:system-ui">Intelligence Tycoon laadt…</div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
@@ -1831,7 +1833,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     var p = S.platform;
     if (p.founded) return { ok: false, msg: 'Platform bestaat al.' };
     if (!S.models.some(function (m) { return m.status === 'released' && IT.arch(m.arch).gen; })) return { ok: false, msg: 'Publiceer eerst een generatief model.' };
-    var cost = 15000;
+    var cost = 3000;
     if (S.cash < cost) return { ok: false, msg: 'Oprichting kost ' + IT.eur(cost) + '.' };
     IT.spend(S, 'software', cost);
     p.founded = true; p.name = name || (S.company.name + ' Chat'); p.foundedDay = S.day; p.feats.chat = true;
@@ -2256,7 +2258,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     var a = S.platform.api;
     if (a.launched) return { ok: false, msg: 'API is al gelanceerd.' };
     if (!S.models.some(function (m) { return m.status === 'released' && IT.arch(m.arch).gen; })) return { ok: false, msg: 'Publiceer eerst een generatief model.' };
-    var cost = 8000; if (S.cash < cost) return { ok: false, msg: 'API-lancering kost ' + IT.eur(cost) + '.' };
+    var cost = 1500; if (S.cash < cost) return { ok: false, msg: 'API-lancering kost ' + IT.eur(cost) + '.' };
     IT.spend(S, 'software', cost);
     a.launched = true; a.aware = 0.05;
     var best = IT.maxBy(IT.playerModels(S), function (m) { return IT.modelOverall(S, m); });
@@ -3889,7 +3891,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     var S = {
       v: IT.SAVE_VERSION, seed: o.seed || 12345, rng: (o.seed || 12345) | 0, day: 0, nextId: 1, diffName: diffName, diff: diff,
       company: { name: o.name || 'Nova Intelligence', series: o.series || 'Nova', founded: 0 },
-      flags: { tutorial: o.tutorial !== false ? 0 : -1, debug: !!o.debug },
+      flags: { tutorial: o.tutorial !== false ? 0 : -1, debug: !!o.debug, simple: o.simple !== false },
       cash: diffName === 'custom' && o.custom && o.custom.cash ? +o.custom.cash : diff.cash,
       fin: { m: { rev: {}, cost: {} }, hist: [], daily: [], loans: [], credit: 600, shares: 1e7, founderShares: 1e7, investors: [], rounds: [], offers: [], boardSeats: 0, boardConf: 70, public: false, price: 0, dividend: 0, negDays: 0, revRun: 0, profitRun: 0, growth: 0, lossCarry: 0 },
       founder: { sk: { ai: 15, hw: 12, mgmt: 8, fin: 8, neg: 10, res: 12 }, xp: {}, task: 'research', wealth: 0 },
@@ -4097,6 +4099,72 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
   };
 })();
 
+/* Easy-play helpers: automatic training setup, model licensing, freelance work */
+(function () {
+  var D = IT.D;
+  // Finds the best model the player's free hardware and data can train within a time limit.
+  IT.autoTrain = function (S, size) {
+    var maxDays = { s: 5, m: 20, l: 60 }[size] || 20;
+    var sys = S.systems.filter(function (s) { return s.assign === 'idle' && IT.sysGpu(S, s) && IT.sysUsable(S, s); });
+    var ds = S.datasets.filter(function (x) { return !x.busy && x.dom !== 'instruct' && x.dom !== 'pref'; });
+    if (!sys.length) return { ok: false, msg: 'Geen vrije computer met GPU. Wacht tot een training klaar is of koop hardware (Infra).' };
+    if (!ds.length) return { ok: false, msg: 'Geen data. Koop een dataset onder AI → Data.' };
+    var d = IT.defaultDesign(S); d.name = S.company.series || 'Model';
+    d.version = String(S.models.filter(function (m) { return m.name === d.name; }).length + 1);
+    var a = IT.arch(d.arch), rec = !a.isAtt && (d.arch === 'lstm' || d.arch === 'rnn' || d.arch === 'gru');
+    var t = IT.defaultTrain(S); t.datasets = ds.map(function (x) { return x.id; }); t.systems = sys.map(function (s) { return s.id; }); t.ckptEvery = 5;
+    t.ckptAct = IT.has(S, 'ckpt_act'); t.par = { tp: 1, pp: 1, ep: 1, zero: IT.has(S, 'par_zero') };
+    if (IT.has(S, 'prec_bf16') && sys.every(function (s) { return IT.sysGpu(S, s).bf16; })) d.prec = 'bf16'; else d.prec = 'fp32';
+    var vram = Math.min.apply(null, sys.map(function (s) { return IT.sysGpu(S, s).vram; }));
+    var best = null, Ls = rec ? [1, 2, 3, 4] : [2, 4, 6, 8, 12, 16, 24, 32, 48, 64], Hs = [128, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192];
+    Ls.forEach(function (L) { Hs.forEach(function (H) {
+      if (H / L < 24 || H / L > 600) return;
+      d.layers = L; d.hidden = H; d.heads = Math.max(1, Math.round(H / 64)); d.ctx = rec ? 256 : 2048;
+      var st = IT.designStats(S, d);
+      t.lr = IT.lrOpt(st.active, t.opt); var bo = Math.round(IT.batchOpt(st.active));
+      t.batch = Math.max(1024, Math.min(bo, Math.round(vram * 3000))); t.accum = Math.max(1, Math.round(bo / t.batch));
+      if (IT.has(S, 'par_tensor') && sys[0].spec.ngpu > 1 && st.params > 1e9) t.par.tp = Math.min(8, sys[0].spec.ngpu); else t.par.tp = 1;
+      [1, 2, 3].forEach(function (ep) {
+        t.epochs = ep; var e = IT.estimateTraining(S, d, t);
+        if (e.ok && e.days <= maxDays && e.cost < Math.max(50, S.cash * 0.5) && e.risk < 0.2 && (!best || e.predCap > best.e.predCap)) best = { d: JSON.parse(JSON.stringify(d)), t: JSON.parse(JSON.stringify(t)), e: e };
+      });
+    }); });
+    if (!best) return { ok: false, msg: 'Geen model past binnen ' + maxDays + ' dagen met deze hardware/kas. Probeer een andere grootte.' };
+    return { ok: true, plan: best };
+  };
+  IT.startAutoTrain = function (S, size) {
+    var r = IT.autoTrain(S, size); if (!r.ok) return r;
+    var s = IT.startTraining(S, r.plan.d, r.plan.t);
+    if (!s.ok) return s;
+    return { ok: true, msg: 'Training gestart: ' + IT.fmtParams(r.plan.e.params) + ' parameters, ±' + IT.fmtDays(r.plan.e.days) + '.' };
+  };
+  // Sell a one-off commercial licence of a model to companies (once per model).
+  IT.licenseValue = function (S, m) {
+    if (!m.skills) return 0;
+    var cats = ['general', 'lang', 'code', 'instruct'], g = 0;
+    cats.forEach(function (c) { var gen = Math.max(0, IT.benchGen(S, c) - 2); g += (IT.scoreFor(S, m.skills[c], c, gen) || 0) / cats.length; });
+    var era = Math.pow(1.25, Math.max(0, IT.yearFrac(S.day) - 2012));
+    return Math.round((400 + g * g * 0.6) * era * (1 + S.rep.innovation / 100));
+  };
+  IT.sellLicense = function (S, m) {
+    if (m.licensed) return { ok: false, msg: 'Dit model is al gelicentieerd.' };
+    if (m.status !== 'ready' && m.status !== 'released') return { ok: false, msg: 'Model is nog niet klaar.' };
+    var v = IT.licenseValue(S, m); m.licensed = true;
+    IT.earn(S, 'licensing', v); IT.founderXp(S, 'neg', 2);
+    S.rep.innovation = Math.min(100, S.rep.innovation + 0.5);
+    IT.news(S, 'Licentie van ' + m.name + ' v' + m.version + ' verkocht voor ' + IT.eur(v) + '.', 'good');
+    return { ok: true, msg: 'Licentie verkocht: +' + IT.eur(v) };
+  };
+  // Freelance work by the founder: always available, pays per day.
+  IT.freelanceRate = function (S) { return Math.round(140 * (1 + S.founder.sk.ai / 40) * Math.pow(1.03, IT.yearFrac(S.day) - 2012)); };
+  IT.startFreelance = function (S, days) {
+    if (S.contracts.active.some(function (o) { return o.kind === 'consult'; })) return { ok: false, msg: 'Je doet al een freelanceklus.' };
+    var o = { id: IT.uid(S, 'k'), kind: 'consult', name: 'Freelance AI-werk', client: 'Diverse klanten', days: days, left: days, pay: IT.freelanceRate(S) * days, deadline: days + 10, pen: 0, accepted: S.day, due: S.day + days + 10, prevTask: S.founder.task };
+    S.contracts.active.push(o); S.founder.task = 'consult';
+    return { ok: true, msg: 'Je werkt ' + days + ' dagen freelance voor ' + IT.eur(o.pay) + '. Onderzoek ligt zolang stil.' };
+  };
+})();
+
 </script>
 <script>
 /* UI base: React + htm helpers, shared components */
@@ -4244,8 +4312,11 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
             { l: 'Status', k: 'status', r: function (m) { return html`<${Pill} tone=${{ ready: 'good', released: 'acc', training: 'warn', failed: 'bad', retired: '' }[m.status]}>${statusName(m)}</${Pill}>`; } },
             { l: 'Params', k: 'params', num: 1, v: function (m) { return m.params; }, r: function (m) { return IT.fmtParams(m.params); } },
             { l: 'Score', k: 'sc', num: 1, v: function (m) { return m.skills ? IT.modelOverall(S, m) : -1; }, r: function (m) { return m.skills ? fmtScore(IT.modelOverall(S, m)) : '—'; } },
-            { l: '€/M tok', k: 'c', num: 1, v: function (m) { return m.econ ? m.econ.costPerM : 0; }, r: function (m) { return m.econ ? '€' + m.econ.costPerM.toPrecision(2) : '—'; } }
+            { l: '', k: 'act', r: function (m) { return (m.status === 'ready' || m.status === 'released') ? html`<div class="row nowrap">
+              ${m.status === 'ready' && IT.arch(m.arch).gen && html`<${Btn} small kind="pri" onClick=${function () { act(function () { return IT.releaseModel(S, m, 'full', 0); }, 'Gepubliceerd!'); }}>Publiceer</${Btn}>`}
+              ${!m.licensed && html`<${Btn} small onClick=${function () { act(function () { return IT.sellLicense(S, m); }); }}>Licentie ${E(IT.licenseValue(S, m))}</${Btn}>`}</div>` : ''; } }
           ]} />
+        <p class="muted small">Geld verdienen met een model: verkoop een licentie (eenmalig), lever het op bij een opdracht (Bedrijf → Opdrachten), of publiceer het en start een API of platform (Product).</p>
       </${Sec}>
       ${sel && html`<${ModelDetail} m=${sel} onClose=${function () { st[1](null); }} />`}
     </div>`;
@@ -4259,6 +4330,7 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
       ${(m.status === 'ready' || m.status === 'released') && html`<${Btn} kind="pri" onClick=${function () { st[1]('release'); }}>${m.status === 'ready' ? 'Publiceren' : 'Releasefase'}</${Btn}>`}
       ${(m.status === 'ready' || m.status === 'released') && html`<${Btn} onClick=${function () { st[1]('post'); }}>Verbeteren</${Btn}>`}
       ${(m.status === 'ready' || m.status === 'released') && html`<${Btn} onClick=${function () { UI.chatModel = m.id; p.onClose(); UI.go('ai', 'chat'); }}>Chat-test</${Btn}>`}
+      ${(m.status === 'ready' || m.status === 'released') && !m.licensed && html`<${Btn} onClick=${function () { act(function () { return IT.sellLicense(S, m); }); }}>Licentie verkopen (${E(IT.licenseValue(S, m))})</${Btn}>`}
       ${m.status === 'released' && html`<${Btn} kind="warn" onClick=${function () { act(function () { return IT.retireModel(S, m); }); p.onClose(); }}>Uitfaseren</${Btn}>`}
       ${m.status === 'released' && !m.legacy && html`<${Btn} onClick=${function () { act(function () { return IT.retireModel(S, m, true); }, 'Gemarkeerd als legacy.'); }}>Legacy</${Btn}>`}
     `}>
@@ -4307,6 +4379,30 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
   }
 
   // ---------- Designer ----------
+  function QuickTrain() {
+    var S = UI.S, sz = useState('m'), plan = IT.autoTrain(S, sz[0]);
+    return html`<${Sec} title="Model trainen">
+      <p class="muted small">Kies hoe lang de training mag duren. De game zoekt automatisch het beste model voor je vrije hardware, data en budget.</p>
+      <${Tabs} value=${sz[0]} onChange=${sz[1]} tabs=${[['s', 'Snel (≤5 dagen)'], ['m', 'Normaal (≤20 dagen)'], ['l', 'Groot (≤60 dagen)']]} />
+      ${plan.ok ? html`<div class="stats">
+          <${Stat} label="Modelgrootte" value=${IT.fmtParams(plan.plan.e.params)} sub=${IT.arch(plan.plan.d.arch).name} />
+          <${Stat} label="Duur" value=${IT.fmtDays(plan.plan.e.days)} />
+          <${Stat} label="Kosten" value=${E(plan.plan.e.cost)} />
+          <${Stat} label="Verwachte score" value=${fmtScore(IT.scoreFor(S, plan.plan.e.predCap, 'general', Math.max(0, IT.benchGen(S, 'general') - 2)))} sub="op klantbenchmarks" />
+        </div>
+        <${Btn} kind="pri" full onClick=${function () { var r = act(function () { return IT.startAutoTrain(S, sz[0]); }); if (r && r.ok) UI.go('ai', 'jobs'); }}>Start training</${Btn}>`
+      : html`<div class="alert warn">${plan.msg}</div>`}
+      <p class="muted small">Betere modellen krijg je met meer data (AI → Data), betere GPU’s (Infra) en onderzoek (Bedrijf → Onderzoek).</p>
+    </${Sec}>`;
+  }
+  function DesignerTab() {
+    var S = UI.S, adv = useState(S.flags.simple === false);
+    return html`<div>
+      <${QuickTrain} />
+      <${Btn} onClick=${function () { adv[1](!adv[0]); }}>${adv[0] ? '▾ Geavanceerd ontwerp verbergen' : '▸ Zelf ontwerpen (geavanceerd)'}</${Btn}>
+      ${adv[0] && html`<${Designer} />`}
+    </div>`;
+  }
   function Designer() {
     var S = UI.S, dr = draft(S), d = dr.d, t = dr.t;
     var _ = useState(0), force = function () { _[1](_[0] + 1); };
@@ -4571,7 +4667,7 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
     </div>`;
   }
 
-  UI.screens.ai = { label: 'AI', tabs: [['models', 'Modellen'], ['design', 'Ontwerp'], ['jobs', 'Training'], ['data', 'Data'], ['bench', 'Benchmarks'], ['chat', 'Chat']], views: { models: Models, design: Designer, jobs: Jobs, data: Data, bench: Bench, chat: Chat },
+  UI.screens.ai = { label: 'AI', tabs: [['models', 'Modellen'], ['design', 'Trainen'], ['jobs', 'Voortgang'], ['data', 'Data'], ['bench', 'Benchmarks'], ['chat', 'Chat']], views: { models: Models, design: DesignerTab, jobs: Jobs, data: Data, bench: Bench, chat: Chat },
     badge: function (S) { return { jobs: S.jobs.length + S.dataJobs.length || 0, models: S.models.filter(function (m) { return m.status === 'ready'; }).length || 0 }; } };
   UI.JobCard = JobCard;
 })();
@@ -4583,7 +4679,7 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
     var S = UI.S, st = useState(S.company.name + ' Chat');
     var can = S.models.some(function (m) { return m.status === 'released' && IT.arch(m.arch).gen; });
     return html`<${Sec} title="Eigen AI-platform oprichten">
-      <p>Met een eigen platform verkoop je abonnementen aan consumenten, studenten, programmeurs en bedrijven. Kosten: €15k ontwikkeling + doorlopend onderhoud en compute.</p>
+      <p>Met een eigen platform verkoop je abonnementen aan consumenten, studenten, programmeurs en bedrijven. Kosten: €3k ontwikkeling + doorlopend onderhoud en compute.</p>
       ${!can && html`<div class="alert warn">Vereist: een gepubliceerd generatief model (AI → Modellen → Publiceren).</div>`}
       <${Field} label="Platformnaam"><${Txt} value=${st[0]} onChange=${st[1]} /></${Field}>
       <${Btn} kind="pri" disabled=${!can} onClick=${function () { act(function () { return IT.foundPlatform(S, st[0]); }, 'Platform opgericht!'); }}>Oprichten</${Btn}>
@@ -4778,7 +4874,7 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
     if (!a.launched) {
       var can = S.models.some(function (m) { return m.status === 'released' && IT.arch(m.arch).gen; });
       return html`<${Sec} title="API-platform">
-        <p>Verkoop toegang tot je modellen per token aan ontwikkelaars die er eigen producten op bouwen. Kosten: €8k.</p>
+        <p>Verkoop toegang tot je modellen per token aan ontwikkelaars die er eigen producten op bouwen. Kosten: €1,5k.</p>
         ${!can && html`<div class="alert warn">Vereist een gepubliceerd generatief model.</div>`}
         <${Btn} kind="pri" disabled=${!can} onClick=${function () { act(function () { return IT.launchApi(S); }, 'API gelanceerd!'); }}>API lanceren</${Btn}>
       </${Sec}>`;
@@ -5184,6 +5280,10 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
     var c = S.contracts;
     var desc = function (o) { return o.kind === 'model' || o.kind === 'enterprise' ? (D.benchCats.find(function (b) { return b.id === o.cat; }) || {}).name + ' ≥ ' + o.req + ' (' + IT.benchGenName(o.gen || 0) + ')' : o.kind === 'data' ? D.domainNames[o.dom] + ' ≥ ' + IT.fmtTok(o.tokens) + ', kwaliteit ≥ ' + P(o.q) : o.kind === 'compute' ? o.tflops + ' TFLOPS FP32, ' + o.days + ' dagen' : o.kind === 'optimize' ? 'Algemeen ≥ ' + o.req + ', ≤ €' + o.maxCost + '/M' : o.days + ' dagen werk door de oprichter'; };
     return html`<div>
+      <${Sec} title="Freelance werk">
+        <p class="muted small">Altijd beschikbaar: werk als oprichter voor klanten. Tarief ${E(IT.freelanceRate(S))}/dag (stijgt met je AI-vaardigheid). Onderzoek staat zolang stil.</p>
+        <div class="row wrap">${[7, 14, 30].map(function (d) { return html`<${Btn} kind=${d === 7 ? 'pri' : ''} onClick=${function () { act(function () { return IT.startFreelance(S, d); }); }}>${d} dagen · ${E(IT.freelanceRate(S) * d)}</${Btn}>`; })}</div>
+      </${Sec}>
       <${Sec} title=${'Lopend (' + c.active.length + ')'}>
         ${c.active.map(function (o) { return html`<div class="card"><div class="row between"><b>${o.name}</b><span>${o.monthly ? E(o.monthly) + '/mnd' : E(o.pay)}</span></div><div class="muted small">${o.client} · ${desc(o)} · ${o.running ? 'loopt tot ' + IT.fmtDate(o.end) : o.kind === 'consult' ? o.left + ' dagen resterend' : 'deadline ' + IT.fmtDate(o.due) + ' (boete ' + E(o.pen) + ')'}</div>
           ${!o.running && o.kind !== 'consult' && html`<${Btn} small kind="pri" onClick=${function () { st[1](o); sel[1]([]); }}>Opleveren</${Btn}>`}</div>`; })}
@@ -5367,10 +5467,10 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
   // ---------- tutorial ----------
   var TUT = [
     { t: 'Welkom! Je bent een AI-startup met €5.000 en één pc. Bovenin zie je saldo, datum, maandwinst en bedrijfswaarde. Tijd staat stil tot je op 1× drukt.', go: null },
-    { t: 'Stap 1: ontwerp je eerste model. Ga naar AI → Ontwerp. Kies een RNN, preset “S”, selecteer de gratis dataset en je pc, en bekijk de schatting (VRAM, duur, kosten).', go: ['ai', 'design'], done: function (S) { return S.models.length > 0; } },
+    { t: 'Stap 1: train je eerste model. Ga naar AI → Trainen en druk op ‘Start training’. De game kiest zelf de instellingen.', go: ['ai', 'design'], done: function (S) { return S.models.length > 0; } },
     { t: 'Training loopt. Onder AI → Training zie je loss, tokens/s, VRAM en kosten. Zet de tijd op 1× of 2×.', go: ['ai', 'jobs'], done: function (S) { return S.models.some(function (m) { return m.skills; }); } },
-    { t: 'Je model is klaar! Bekijk scores onder AI → Modellen. Probeer hem in de Chat. Grotere modellen hebben méér data nodig — groter is niet automatisch beter.', go: ['ai', 'models'] },
-    { t: 'Geld verdienen: Bedrijf → Opdrachten. Accepteer een opdracht waarvoor je model goed genoeg is (of freelance consultancy) en lever op vóór de deadline.', go: ['company', 'contracts'], done: function (S) { return S.contracts.done > 0 || S.contracts.active.length > 0; } },
+    { t: 'Je model is klaar! Onder AI → Modellen kun je een licentie verkopen (direct geld) of het publiceren. Grotere modellen hebben ook meer data nodig.', go: ['ai', 'models'] },
+    { t: 'Meer geld: Bedrijf → Opdrachten. Doe freelance werk (altijd beschikbaar) of accepteer een opdracht waarvoor je model goed genoeg is.', go: ['company', 'contracts'], done: function (S) { return S.contracts.done > 0 || S.contracts.active.length > 0; } },
     { t: 'Onderzoek ontgrendelt LSTM, Adam, transformers en veel meer. Start onderzoek onder Bedrijf → Onderzoek. Als oprichter doe je dat zelf tot je researchers aanneemt.', go: ['company', 'research'], done: function (S) { return S.projects.length > 0 || Object.keys(S.tech.has).length > 0; } },
     { t: 'Meer compute: Infra → Hardware. Let op voeding, koeling, VRAM en ruimte. Krap bij kas? Bedrijf → Financiën biedt leningen — maar mis geen termijnen.', go: ['infra', 'market'] },
     { t: 'Later: publiceer modellen, richt een platform op met abonnementen, bouw datacenters en eigen chips. Slechte beslissingen hebben echte gevolgen. Veel succes!', go: ['home', 'home'] }
@@ -5405,10 +5505,37 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
     var idle = S.systems.filter(function (s) { return s.assign === 'idle' && IT.sysUsable(S, s) && IT.sysGpu(S, s); }).length; if (idle && S.day > 30) a.push(['info', idle + ' systeem/systemen staan ongebruikt.', ['infra', 'systems']]);
     return a;
   }
+  function nextStep(S) {
+    var go = function (a, b) { return function () { UI.go(a, b); }; };
+    var ready = S.models.find(function (m) { return m.status === 'ready'; });
+    if (S.cash < 1500 && !S.contracts.active.some(function (o) { return o.kind === 'consult'; })) return ['Je kas is laag. Doe freelance werk om geld te verdienen.', [['Freelance 7 dagen', function () { act(function () { return IT.startFreelance(S, 7); }); }]]];
+    if (!S.models.length && !S.jobs.length) return ['Train je eerste AI-model. De game kiest automatisch de beste instellingen voor je pc.', [['Model trainen', go('ai', 'design')]]];
+    if (S.jobs.length && !ready) return ['Je model wordt getraind. Zet de tijd op 2× of 5× en wacht tot het klaar is.', [['Voortgang bekijken', go('ai', 'jobs')]]];
+    if (ready && !ready.licensed) return ['Je model is klaar! Verkoop een licentie voor directe inkomsten, of publiceer het.', [['Licentie verkopen (' + E(IT.licenseValue(S, ready)) + ')', function () { act(function () { return IT.sellLicense(S, ready); }); }], ['Naar modellen', go('ai', 'models')]]];
+    if (!S.projects.length) return ['Start onderzoek: betere architecturen maken je modellen veel sterker.', [['Onderzoek', go('company', 'research')]]];
+    if (S.contracts.offers.some(function (o) { return IT.contractEligible(S, o).length; })) return ['Er is een opdracht waar je model goed genoeg voor is. Accepteer en lever op voor geld.', [['Opdrachten', go('company', 'contracts')]]];
+    if (S.models.some(function (m) { return m.status === 'released'; }) && !S.platform.api.launched && S.cash > 2000) return ['Lanceer een API: ontwikkelaars betalen per gebruik van je gepubliceerde model.', [['API', go('product', 'api')]]];
+    if (S.cash > 3000 && !S.jobs.length) return ['Train een beter model met je nieuwe kennis en data, of koop een snellere GPU.', [['Model trainen', go('ai', 'design')], ['Hardware', go('infra', 'market')]]];
+    return ['Laat de tijd lopen, verdien met opdrachten en freelance werk, en investeer in data, GPU’s en onderzoek.', [['Opdrachten', go('company', 'contracts')], ['Data kopen', go('ai', 'data')]]];
+  }
+  // simple mode: only show screens once they become relevant
+  function tabVisible(S, sc, t) {
+    var p = S.platform, has = function (x) { return IT.has(S, x); };
+    var rules = {
+      product: { tiers: p.founded, router: p.founded && has('router'), cap: p.founded || p.api.launched },
+      infra: { cloud: has('dc_build') || has('cloud_platform') || S.systems.length > 3, chips: has('chip_gpu'), fabs: has('fab_build') },
+      company: { investors: (S.fin.offers || []).length > 0 || S.fin.rounds.length > 0, auto: (S.stats.phase || 0) >= 2, comps: S.day > 365 },
+      ai: { bench: S.models.some(function (m) { return m.skills; }), chat: S.models.some(function (m) { return m.skills; }) }
+    };
+    var r = rules[sc] && rules[sc][t];
+    return r === undefined ? true : !!r;
+  }
   function Home() {
     var S = UI.S, f = S.fin, p = S.platform, last = f.hist[f.hist.length - 1];
     var al = alerts(S);
+    var ns = nextStep(S);
     return html`<div>
+      <div class="card nextstep"><b>Volgende stap</b><span>${ns[0]}</span><div class="row wrap">${ns[1].map(function (b) { return html`<${Btn} small kind="pri" onClick=${b[1]}>${b[0]}</${Btn}>`; })}</div></div>
       <div class="phase"><span class="muted small">Fase</span> <b>${IT.phases[S.stats.phase || 0].name}</b> · ${S.diff.name || S.diffName} · ${IT.fmtDate(S.day)}</div>
       <div class="stats">
         <${Stat} label="Saldo" value=${E(S.cash)} tone=${S.cash < 0 ? 'bad' : ''} />
@@ -5443,6 +5570,7 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
           <label class="btn">Bestand…<input type="file" accept=".txt,.json" hidden onChange=${function (e) { var fl = e.target.files[0]; if (!fl) return; var r = new FileReader(); r.onload = function () { im[1](String(r.result)); }; r.readAsText(fl); }} /></label></div>
       </${Sec}>
       <${Sec} title="Spel">
+        <${Tog} label="Eenvoudige modus (verbergt geavanceerde schermen tot je ze nodig hebt)" value=${S.flags.simple !== false} onChange=${function (v) { S.flags.simple = v; UI.refresh(); }} />
         <div class="row wrap"><${Btn} onClick=${function () { S.flags.tutorial = 0; UI.go('home', 'home'); }}>Tutorial opnieuw</${Btn}><${Btn} kind="warn" onClick=${function () { UI.setGame(null); }}>Nieuw spel / hoofdmenu</${Btn}></div>
         <${KV} items=${[['Moeilijkheid', S.diff.name || S.diffName], ['Seed', S.seed], ['Saveversie', S.v], ['Speeldag', S.day]]} />
       </${Sec}>
@@ -5527,7 +5655,9 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
     }, [S]);
     if (!S) return html`<div><${Start} onStart=${function (x) { UI.setGame(x); }} /><${Toasts} items=${toasts[0]} /></div>`;
     var screen = UI.screens[scr[0]] || UI.screens.home;
-    var tab = sub[0][scr[0]] || screen.tabs[0][0];
+    var visTabs = S.flags.simple !== false ? screen.tabs.filter(function (t) { return tabVisible(S, scr[0], t[0]); }) : screen.tabs;
+    var tab = sub[0][scr[0]] || visTabs[0][0];
+    if (!visTabs.some(function (t) { return t[0] === tab; })) tab = visTabs[0][0];
     if (!screen.views[tab]) tab = screen.tabs[0][0];
     var View = screen.views[tab];
     var badges = screen.badge ? screen.badge(S) : {};
@@ -5545,7 +5675,7 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
         <div class="speeds" role="group" aria-label="Tijd">${D.speedLabels.slice(0, maxSpeed + 1).map(function (l, i) { return html`<button class=${cls('sp', (S.speed || 0) === i && 'on')} onClick=${function () { setSpeed(i); }}>${l}</button>`; })}</div>
       </header>
       <main>
-        ${screen.tabs.length > 1 && html`<${Tabs} value=${tab} onChange=${function (t) { var n = Object.assign({}, sub[0]); n[scr[0]] = t; sub[1](n); }} tabs=${screen.tabs.map(function (t) { return [t[0], t[1], badges[t[0]]]; })} />`}
+        ${visTabs.length > 1 && html`<${Tabs} value=${tab} onChange=${function (t) { var n = Object.assign({}, sub[0]); n[scr[0]] = t; sub[1](n); }} tabs=${visTabs.map(function (t) { return [t[0], t[1], badges[t[0]]]; })} />`}
         <div class="view"><${View} key=${scr[0] + tab} /></div>
       </main>
       <${Tutorial} />

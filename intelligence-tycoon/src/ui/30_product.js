@@ -5,7 +5,7 @@
     var S = UI.S, st = useState(S.company.name + ' Chat');
     var can = S.models.some(function (m) { return m.status === 'released' && IT.arch(m.arch).gen; });
     return html`<${Sec} title="Eigen AI-platform oprichten">
-      <p>Met een eigen platform verkoop je abonnementen aan consumenten, studenten, programmeurs en bedrijven. Kosten: €15k ontwikkeling + doorlopend onderhoud en compute.</p>
+      <p>Met een eigen platform verkoop je abonnementen aan consumenten, studenten, programmeurs en bedrijven. Kosten: €3k ontwikkeling + doorlopend onderhoud en compute.</p>
       ${!can && html`<div class="alert warn">Vereist: een gepubliceerd generatief model (AI → Modellen → Publiceren).</div>`}
       <${Field} label="Platformnaam"><${Txt} value=${st[0]} onChange=${st[1]} /></${Field}>
       <${Btn} kind="pri" disabled=${!can} onClick=${function () { act(function () { return IT.foundPlatform(S, st[0]); }, 'Platform opgericht!'); }}>Oprichten</${Btn}>
@@ -200,7 +200,7 @@
     if (!a.launched) {
       var can = S.models.some(function (m) { return m.status === 'released' && IT.arch(m.arch).gen; });
       return html`<${Sec} title="API-platform">
-        <p>Verkoop toegang tot je modellen per token aan ontwikkelaars die er eigen producten op bouwen. Kosten: €8k.</p>
+        <p>Verkoop toegang tot je modellen per token aan ontwikkelaars die er eigen producten op bouwen. Kosten: €1,5k.</p>
         ${!can && html`<div class="alert warn">Vereist een gepubliceerd generatief model.</div>`}
         <${Btn} kind="pri" disabled=${!can} onClick=${function () { act(function () { return IT.launchApi(S); }, 'API gelanceerd!'); }}>API lanceren</${Btn}>
       </${Sec}>`;

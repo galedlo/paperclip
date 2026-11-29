@@ -10,7 +10,7 @@
     var S = {
       v: IT.SAVE_VERSION, seed: o.seed || 12345, rng: (o.seed || 12345) | 0, day: 0, nextId: 1, diffName: diffName, diff: diff,
       company: { name: o.name || 'Nova Intelligence', series: o.series || 'Nova', founded: 0 },
-      flags: { tutorial: o.tutorial !== false ? 0 : -1, debug: !!o.debug },
+      flags: { tutorial: o.tutorial !== false ? 0 : -1, debug: !!o.debug, simple: o.simple !== false },
       cash: diffName === 'custom' && o.custom && o.custom.cash ? +o.custom.cash : diff.cash,
       fin: { m: { rev: {}, cost: {} }, hist: [], daily: [], loans: [], credit: 600, shares: 1e7, founderShares: 1e7, investors: [], rounds: [], offers: [], boardSeats: 0, boardConf: 70, public: false, price: 0, dividend: 0, negDays: 0, revRun: 0, profitRun: 0, growth: 0, lossCarry: 0 },
       founder: { sk: { ai: 15, hw: 12, mgmt: 8, fin: 8, neg: 10, res: 12 }, xp: {}, task: 'research', wealth: 0 },
@@ -215,5 +215,71 @@
     cash: function (S, x) { S.cash += x; },
     allResearch: function (S) { D.research.forEach(function (n) { IT.applyTech(S, n, 1); }); },
     jump: function (S, days) { IT.advance(S, days); }
+  };
+})();
+
+/* Easy-play helpers: automatic training setup, model licensing, freelance work */
+(function () {
+  var D = IT.D;
+  // Finds the best model the player's free hardware and data can train within a time limit.
+  IT.autoTrain = function (S, size) {
+    var maxDays = { s: 5, m: 20, l: 60 }[size] || 20;
+    var sys = S.systems.filter(function (s) { return s.assign === 'idle' && IT.sysGpu(S, s) && IT.sysUsable(S, s); });
+    var ds = S.datasets.filter(function (x) { return !x.busy && x.dom !== 'instruct' && x.dom !== 'pref'; });
+    if (!sys.length) return { ok: false, msg: 'Geen vrije computer met GPU. Wacht tot een training klaar is of koop hardware (Infra).' };
+    if (!ds.length) return { ok: false, msg: 'Geen data. Koop een dataset onder AI → Data.' };
+    var d = IT.defaultDesign(S); d.name = S.company.series || 'Model';
+    d.version = String(S.models.filter(function (m) { return m.name === d.name; }).length + 1);
+    var a = IT.arch(d.arch), rec = !a.isAtt && (d.arch === 'lstm' || d.arch === 'rnn' || d.arch === 'gru');
+    var t = IT.defaultTrain(S); t.datasets = ds.map(function (x) { return x.id; }); t.systems = sys.map(function (s) { return s.id; }); t.ckptEvery = 5;
+    t.ckptAct = IT.has(S, 'ckpt_act'); t.par = { tp: 1, pp: 1, ep: 1, zero: IT.has(S, 'par_zero') };
+    if (IT.has(S, 'prec_bf16') && sys.every(function (s) { return IT.sysGpu(S, s).bf16; })) d.prec = 'bf16'; else d.prec = 'fp32';
+    var vram = Math.min.apply(null, sys.map(function (s) { return IT.sysGpu(S, s).vram; }));
+    var best = null, Ls = rec ? [1, 2, 3, 4] : [2, 4, 6, 8, 12, 16, 24, 32, 48, 64], Hs = [128, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192];
+    Ls.forEach(function (L) { Hs.forEach(function (H) {
+      if (H / L < 24 || H / L > 600) return;
+      d.layers = L; d.hidden = H; d.heads = Math.max(1, Math.round(H / 64)); d.ctx = rec ? 256 : 2048;
+      var st = IT.designStats(S, d);
+      t.lr = IT.lrOpt(st.active, t.opt); var bo = Math.round(IT.batchOpt(st.active));
+      t.batch = Math.max(1024, Math.min(bo, Math.round(vram * 3000))); t.accum = Math.max(1, Math.round(bo / t.batch));
+      if (IT.has(S, 'par_tensor') && sys[0].spec.ngpu > 1 && st.params > 1e9) t.par.tp = Math.min(8, sys[0].spec.ngpu); else t.par.tp = 1;
+      [1, 2, 3].forEach(function (ep) {
+        t.epochs = ep; var e = IT.estimateTraining(S, d, t);
+        if (e.ok && e.days <= maxDays && e.cost < Math.max(50, S.cash * 0.5) && e.risk < 0.2 && (!best || e.predCap > best.e.predCap)) best = { d: JSON.parse(JSON.stringify(d)), t: JSON.parse(JSON.stringify(t)), e: e };
+      });
+    }); });
+    if (!best) return { ok: false, msg: 'Geen model past binnen ' + maxDays + ' dagen met deze hardware/kas. Probeer een andere grootte.' };
+    return { ok: true, plan: best };
+  };
+  IT.startAutoTrain = function (S, size) {
+    var r = IT.autoTrain(S, size); if (!r.ok) return r;
+    var s = IT.startTraining(S, r.plan.d, r.plan.t);
+    if (!s.ok) return s;
+    return { ok: true, msg: 'Training gestart: ' + IT.fmtParams(r.plan.e.params) + ' parameters, ±' + IT.fmtDays(r.plan.e.days) + '.' };
+  };
+  // Sell a one-off commercial licence of a model to companies (once per model).
+  IT.licenseValue = function (S, m) {
+    if (!m.skills) return 0;
+    var cats = ['general', 'lang', 'code', 'instruct'], g = 0;
+    cats.forEach(function (c) { var gen = Math.max(0, IT.benchGen(S, c) - 2); g += (IT.scoreFor(S, m.skills[c], c, gen) || 0) / cats.length; });
+    var era = Math.pow(1.25, Math.max(0, IT.yearFrac(S.day) - 2012));
+    return Math.round((400 + g * g * 0.6) * era * (1 + S.rep.innovation / 100));
+  };
+  IT.sellLicense = function (S, m) {
+    if (m.licensed) return { ok: false, msg: 'Dit model is al gelicentieerd.' };
+    if (m.status !== 'ready' && m.status !== 'released') return { ok: false, msg: 'Model is nog niet klaar.' };
+    var v = IT.licenseValue(S, m); m.licensed = true;
+    IT.earn(S, 'licensing', v); IT.founderXp(S, 'neg', 2);
+    S.rep.innovation = Math.min(100, S.rep.innovation + 0.5);
+    IT.news(S, 'Licentie van ' + m.name + ' v' + m.version + ' verkocht voor ' + IT.eur(v) + '.', 'good');
+    return { ok: true, msg: 'Licentie verkocht: +' + IT.eur(v) };
+  };
+  // Freelance work by the founder: always available, pays per day.
+  IT.freelanceRate = function (S) { return Math.round(140 * (1 + S.founder.sk.ai / 40) * Math.pow(1.03, IT.yearFrac(S.day) - 2012)); };
+  IT.startFreelance = function (S, days) {
+    if (S.contracts.active.some(function (o) { return o.kind === 'consult'; })) return { ok: false, msg: 'Je doet al een freelanceklus.' };
+    var o = { id: IT.uid(S, 'k'), kind: 'consult', name: 'Freelance AI-werk', client: 'Diverse klanten', days: days, left: days, pay: IT.freelanceRate(S) * days, deadline: days + 10, pen: 0, accepted: S.day, due: S.day + days + 10, prevTask: S.founder.task };
+    S.contracts.active.push(o); S.founder.task = 'consult';
+    return { ok: true, msg: 'Je werkt ' + days + ' dagen freelance voor ' + IT.eur(o.pay) + '. Onderzoek ligt zolang stil.' };
   };
 })();

@@ -162,3 +162,5 @@ select.inp { padding-right: 4px; }
 @media (pointer: coarse) { :root { --nav-pad: max(env(safe-area-inset-bottom, 0px), 26px); } }
 @media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) { :root { --nav-pad: max(env(safe-area-inset-bottom, 0px), 14px); } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.nextstep { border-color: var(--acc2); background: #14212c; }
+.nextstep span { font-size: 14px; }

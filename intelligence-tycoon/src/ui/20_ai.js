@@ -16,8 +16,11 @@
             { l: 'Status', k: 'status', r: function (m) { return html`<${Pill} tone=${{ ready: 'good', released: 'acc', training: 'warn', failed: 'bad', retired: '' }[m.status]}>${statusName(m)}</${Pill}>`; } },
             { l: 'Params', k: 'params', num: 1, v: function (m) { return m.params; }, r: function (m) { return IT.fmtParams(m.params); } },
             { l: 'Score', k: 'sc', num: 1, v: function (m) { return m.skills ? IT.modelOverall(S, m) : -1; }, r: function (m) { return m.skills ? fmtScore(IT.modelOverall(S, m)) : '—'; } },
-            { l: '€/M tok', k: 'c', num: 1, v: function (m) { return m.econ ? m.econ.costPerM : 0; }, r: function (m) { return m.econ ? '€' + m.econ.costPerM.toPrecision(2) : '—'; } }
+            { l: '', k: 'act', r: function (m) { return (m.status === 'ready' || m.status === 'released') ? html`<div class="row nowrap">
+              ${m.status === 'ready' && IT.arch(m.arch).gen && html`<${Btn} small kind="pri" onClick=${function () { act(function () { return IT.releaseModel(S, m, 'full', 0); }, 'Gepubliceerd!'); }}>Publiceer</${Btn}>`}
+              ${!m.licensed && html`<${Btn} small onClick=${function () { act(function () { return IT.sellLicense(S, m); }); }}>Licentie ${E(IT.licenseValue(S, m))}</${Btn}>`}</div>` : ''; } }
           ]} />
+        <p class="muted small">Geld verdienen met een model: verkoop een licentie (eenmalig), lever het op bij een opdracht (Bedrijf → Opdrachten), of publiceer het en start een API of platform (Product).</p>
       </${Sec}>
       ${sel && html`<${ModelDetail} m=${sel} onClose=${function () { st[1](null); }} />`}
     </div>`;
@@ -31,6 +34,7 @@
       ${(m.status === 'ready' || m.status === 'released') && html`<${Btn} kind="pri" onClick=${function () { st[1]('release'); }}>${m.status === 'ready' ? 'Publiceren' : 'Releasefase'}</${Btn}>`}
       ${(m.status === 'ready' || m.status === 'released') && html`<${Btn} onClick=${function () { st[1]('post'); }}>Verbeteren</${Btn}>`}
       ${(m.status === 'ready' || m.status === 'released') && html`<${Btn} onClick=${function () { UI.chatModel = m.id; p.onClose(); UI.go('ai', 'chat'); }}>Chat-test</${Btn}>`}
+      ${(m.status === 'ready' || m.status === 'released') && !m.licensed && html`<${Btn} onClick=${function () { act(function () { return IT.sellLicense(S, m); }); }}>Licentie verkopen (${E(IT.licenseValue(S, m))})</${Btn}>`}
       ${m.status === 'released' && html`<${Btn} kind="warn" onClick=${function () { act(function () { return IT.retireModel(S, m); }); p.onClose(); }}>Uitfaseren</${Btn}>`}
       ${m.status === 'released' && !m.legacy && html`<${Btn} onClick=${function () { act(function () { return IT.retireModel(S, m, true); }, 'Gemarkeerd als legacy.'); }}>Legacy</${Btn}>`}
     `}>
@@ -79,6 +83,30 @@
   }
 
   // ---------- Designer ----------
+  function QuickTrain() {
+    var S = UI.S, sz = useState('m'), plan = IT.autoTrain(S, sz[0]);
+    return html`<${Sec} title="Model trainen">
+      <p class="muted small">Kies hoe lang de training mag duren. De game zoekt automatisch het beste model voor je vrije hardware, data en budget.</p>
+      <${Tabs} value=${sz[0]} onChange=${sz[1]} tabs=${[['s', 'Snel (≤5 dagen)'], ['m', 'Normaal (≤20 dagen)'], ['l', 'Groot (≤60 dagen)']]} />
+      ${plan.ok ? html`<div class="stats">
+          <${Stat} label="Modelgrootte" value=${IT.fmtParams(plan.plan.e.params)} sub=${IT.arch(plan.plan.d.arch).name} />
+          <${Stat} label="Duur" value=${IT.fmtDays(plan.plan.e.days)} />
+          <${Stat} label="Kosten" value=${E(plan.plan.e.cost)} />
+          <${Stat} label="Verwachte score" value=${fmtScore(IT.scoreFor(S, plan.plan.e.predCap, 'general', Math.max(0, IT.benchGen(S, 'general') - 2)))} sub="op klantbenchmarks" />
+        </div>
+        <${Btn} kind="pri" full onClick=${function () { var r = act(function () { return IT.startAutoTrain(S, sz[0]); }); if (r && r.ok) UI.go('ai', 'jobs'); }}>Start training</${Btn}>`
+      : html`<div class="alert warn">${plan.msg}</div>`}
+      <p class="muted small">Betere modellen krijg je met meer data (AI → Data), betere GPU’s (Infra) en onderzoek (Bedrijf → Onderzoek).</p>
+    </${Sec}>`;
+  }
+  function DesignerTab() {
+    var S = UI.S, adv = useState(S.flags.simple === false);
+    return html`<div>
+      <${QuickTrain} />
+      <${Btn} onClick=${function () { adv[1](!adv[0]); }}>${adv[0] ? '▾ Geavanceerd ontwerp verbergen' : '▸ Zelf ontwerpen (geavanceerd)'}</${Btn}>
+      ${adv[0] && html`<${Designer} />`}
+    </div>`;
+  }
   function Designer() {
     var S = UI.S, dr = draft(S), d = dr.d, t = dr.t;
     var _ = useState(0), force = function () { _[1](_[0] + 1); };
@@ -343,7 +371,7 @@
     </div>`;
   }
 
-  UI.screens.ai = { label: 'AI', tabs: [['models', 'Modellen'], ['design', 'Ontwerp'], ['jobs', 'Training'], ['data', 'Data'], ['bench', 'Benchmarks'], ['chat', 'Chat']], views: { models: Models, design: Designer, jobs: Jobs, data: Data, bench: Bench, chat: Chat },
+  UI.screens.ai = { label: 'AI', tabs: [['models', 'Modellen'], ['design', 'Trainen'], ['jobs', 'Voortgang'], ['data', 'Data'], ['bench', 'Benchmarks'], ['chat', 'Chat']], views: { models: Models, design: DesignerTab, jobs: Jobs, data: Data, bench: Bench, chat: Chat },
     badge: function (S) { return { jobs: S.jobs.length + S.dataJobs.length || 0, models: S.models.filter(function (m) { return m.status === 'ready'; }).length || 0 }; } };
   UI.JobCard = JobCard;
 })();

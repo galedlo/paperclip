@@ -4,10 +4,10 @@
   // ---------- tutorial ----------
   var TUT = [
     { t: 'Welkom! Je bent een AI-startup met €5.000 en één pc. Bovenin zie je saldo, datum, maandwinst en bedrijfswaarde. Tijd staat stil tot je op 1× drukt.', go: null },
-    { t: 'Stap 1: ontwerp je eerste model. Ga naar AI → Ontwerp. Kies een RNN, preset “S”, selecteer de gratis dataset en je pc, en bekijk de schatting (VRAM, duur, kosten).', go: ['ai', 'design'], done: function (S) { return S.models.length > 0; } },
+    { t: 'Stap 1: train je eerste model. Ga naar AI → Trainen en druk op ‘Start training’. De game kiest zelf de instellingen.', go: ['ai', 'design'], done: function (S) { return S.models.length > 0; } },
     { t: 'Training loopt. Onder AI → Training zie je loss, tokens/s, VRAM en kosten. Zet de tijd op 1× of 2×.', go: ['ai', 'jobs'], done: function (S) { return S.models.some(function (m) { return m.skills; }); } },
-    { t: 'Je model is klaar! Bekijk scores onder AI → Modellen. Probeer hem in de Chat. Grotere modellen hebben méér data nodig — groter is niet automatisch beter.', go: ['ai', 'models'] },
-    { t: 'Geld verdienen: Bedrijf → Opdrachten. Accepteer een opdracht waarvoor je model goed genoeg is (of freelance consultancy) en lever op vóór de deadline.', go: ['company', 'contracts'], done: function (S) { return S.contracts.done > 0 || S.contracts.active.length > 0; } },
+    { t: 'Je model is klaar! Onder AI → Modellen kun je een licentie verkopen (direct geld) of het publiceren. Grotere modellen hebben ook meer data nodig.', go: ['ai', 'models'] },
+    { t: 'Meer geld: Bedrijf → Opdrachten. Doe freelance werk (altijd beschikbaar) of accepteer een opdracht waarvoor je model goed genoeg is.', go: ['company', 'contracts'], done: function (S) { return S.contracts.done > 0 || S.contracts.active.length > 0; } },
     { t: 'Onderzoek ontgrendelt LSTM, Adam, transformers en veel meer. Start onderzoek onder Bedrijf → Onderzoek. Als oprichter doe je dat zelf tot je researchers aanneemt.', go: ['company', 'research'], done: function (S) { return S.projects.length > 0 || Object.keys(S.tech.has).length > 0; } },
     { t: 'Meer compute: Infra → Hardware. Let op voeding, koeling, VRAM en ruimte. Krap bij kas? Bedrijf → Financiën biedt leningen — maar mis geen termijnen.', go: ['infra', 'market'] },
     { t: 'Later: publiceer modellen, richt een platform op met abonnementen, bouw datacenters en eigen chips. Slechte beslissingen hebben echte gevolgen. Veel succes!', go: ['home', 'home'] }
@@ -42,10 +42,37 @@
     var idle = S.systems.filter(function (s) { return s.assign === 'idle' && IT.sysUsable(S, s) && IT.sysGpu(S, s); }).length; if (idle && S.day > 30) a.push(['info', idle + ' systeem/systemen staan ongebruikt.', ['infra', 'systems']]);
     return a;
   }
+  function nextStep(S) {
+    var go = function (a, b) { return function () { UI.go(a, b); }; };
+    var ready = S.models.find(function (m) { return m.status === 'ready'; });
+    if (S.cash < 1500 && !S.contracts.active.some(function (o) { return o.kind === 'consult'; })) return ['Je kas is laag. Doe freelance werk om geld te verdienen.', [['Freelance 7 dagen', function () { act(function () { return IT.startFreelance(S, 7); }); }]]];
+    if (!S.models.length && !S.jobs.length) return ['Train je eerste AI-model. De game kiest automatisch de beste instellingen voor je pc.', [['Model trainen', go('ai', 'design')]]];
+    if (S.jobs.length && !ready) return ['Je model wordt getraind. Zet de tijd op 2× of 5× en wacht tot het klaar is.', [['Voortgang bekijken', go('ai', 'jobs')]]];
+    if (ready && !ready.licensed) return ['Je model is klaar! Verkoop een licentie voor directe inkomsten, of publiceer het.', [['Licentie verkopen (' + E(IT.licenseValue(S, ready)) + ')', function () { act(function () { return IT.sellLicense(S, ready); }); }], ['Naar modellen', go('ai', 'models')]]];
+    if (!S.projects.length) return ['Start onderzoek: betere architecturen maken je modellen veel sterker.', [['Onderzoek', go('company', 'research')]]];
+    if (S.contracts.offers.some(function (o) { return IT.contractEligible(S, o).length; })) return ['Er is een opdracht waar je model goed genoeg voor is. Accepteer en lever op voor geld.', [['Opdrachten', go('company', 'contracts')]]];
+    if (S.models.some(function (m) { return m.status === 'released'; }) && !S.platform.api.launched && S.cash > 2000) return ['Lanceer een API: ontwikkelaars betalen per gebruik van je gepubliceerde model.', [['API', go('product', 'api')]]];
+    if (S.cash > 3000 && !S.jobs.length) return ['Train een beter model met je nieuwe kennis en data, of koop een snellere GPU.', [['Model trainen', go('ai', 'design')], ['Hardware', go('infra', 'market')]]];
+    return ['Laat de tijd lopen, verdien met opdrachten en freelance werk, en investeer in data, GPU’s en onderzoek.', [['Opdrachten', go('company', 'contracts')], ['Data kopen', go('ai', 'data')]]];
+  }
+  // simple mode: only show screens once they become relevant
+  function tabVisible(S, sc, t) {
+    var p = S.platform, has = function (x) { return IT.has(S, x); };
+    var rules = {
+      product: { tiers: p.founded, router: p.founded && has('router'), cap: p.founded || p.api.launched },
+      infra: { cloud: has('dc_build') || has('cloud_platform') || S.systems.length > 3, chips: has('chip_gpu'), fabs: has('fab_build') },
+      company: { investors: (S.fin.offers || []).length > 0 || S.fin.rounds.length > 0, auto: (S.stats.phase || 0) >= 2, comps: S.day > 365 },
+      ai: { bench: S.models.some(function (m) { return m.skills; }), chat: S.models.some(function (m) { return m.skills; }) }
+    };
+    var r = rules[sc] && rules[sc][t];
+    return r === undefined ? true : !!r;
+  }
   function Home() {
     var S = UI.S, f = S.fin, p = S.platform, last = f.hist[f.hist.length - 1];
     var al = alerts(S);
+    var ns = nextStep(S);
     return html`<div>
+      <div class="card nextstep"><b>Volgende stap</b><span>${ns[0]}</span><div class="row wrap">${ns[1].map(function (b) { return html`<${Btn} small kind="pri" onClick=${b[1]}>${b[0]}</${Btn}>`; })}</div></div>
       <div class="phase"><span class="muted small">Fase</span> <b>${IT.phases[S.stats.phase || 0].name}</b> · ${S.diff.name || S.diffName} · ${IT.fmtDate(S.day)}</div>
       <div class="stats">
         <${Stat} label="Saldo" value=${E(S.cash)} tone=${S.cash < 0 ? 'bad' : ''} />
@@ -80,6 +107,7 @@
           <label class="btn">Bestand…<input type="file" accept=".txt,.json" hidden onChange=${function (e) { var fl = e.target.files[0]; if (!fl) return; var r = new FileReader(); r.onload = function () { im[1](String(r.result)); }; r.readAsText(fl); }} /></label></div>
       </${Sec}>
       <${Sec} title="Spel">
+        <${Tog} label="Eenvoudige modus (verbergt geavanceerde schermen tot je ze nodig hebt)" value=${S.flags.simple !== false} onChange=${function (v) { S.flags.simple = v; UI.refresh(); }} />
         <div class="row wrap"><${Btn} onClick=${function () { S.flags.tutorial = 0; UI.go('home', 'home'); }}>Tutorial opnieuw</${Btn}><${Btn} kind="warn" onClick=${function () { UI.setGame(null); }}>Nieuw spel / hoofdmenu</${Btn}></div>
         <${KV} items=${[['Moeilijkheid', S.diff.name || S.diffName], ['Seed', S.seed], ['Saveversie', S.v], ['Speeldag', S.day]]} />
       </${Sec}>
@@ -164,7 +192,9 @@
     }, [S]);
     if (!S) return html`<div><${Start} onStart=${function (x) { UI.setGame(x); }} /><${Toasts} items=${toasts[0]} /></div>`;
     var screen = UI.screens[scr[0]] || UI.screens.home;
-    var tab = sub[0][scr[0]] || screen.tabs[0][0];
+    var visTabs = S.flags.simple !== false ? screen.tabs.filter(function (t) { return tabVisible(S, scr[0], t[0]); }) : screen.tabs;
+    var tab = sub[0][scr[0]] || visTabs[0][0];
+    if (!visTabs.some(function (t) { return t[0] === tab; })) tab = visTabs[0][0];
     if (!screen.views[tab]) tab = screen.tabs[0][0];
     var View = screen.views[tab];
     var badges = screen.badge ? screen.badge(S) : {};
@@ -182,7 +212,7 @@
         <div class="speeds" role="group" aria-label="Tijd">${D.speedLabels.slice(0, maxSpeed + 1).map(function (l, i) { return html`<button class=${cls('sp', (S.speed || 0) === i && 'on')} onClick=${function () { setSpeed(i); }}>${l}</button>`; })}</div>
       </header>
       <main>
-        ${screen.tabs.length > 1 && html`<${Tabs} value=${tab} onChange=${function (t) { var n = Object.assign({}, sub[0]); n[scr[0]] = t; sub[1](n); }} tabs=${screen.tabs.map(function (t) { return [t[0], t[1], badges[t[0]]]; })} />`}
+        ${visTabs.length > 1 && html`<${Tabs} value=${tab} onChange=${function (t) { var n = Object.assign({}, sub[0]); n[scr[0]] = t; sub[1](n); }} tabs=${visTabs.map(function (t) { return [t[0], t[1], badges[t[0]]]; })} />`}
         <div class="view"><${View} key=${scr[0] + tab} /></div>
       </main>
       <${Tutorial} />

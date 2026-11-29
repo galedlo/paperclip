@@ -20,7 +20,7 @@
     var p = S.platform;
     if (p.founded) return { ok: false, msg: 'Platform bestaat al.' };
     if (!S.models.some(function (m) { return m.status === 'released' && IT.arch(m.arch).gen; })) return { ok: false, msg: 'Publiceer eerst een generatief model.' };
-    var cost = 15000;
+    var cost = 3000;
     if (S.cash < cost) return { ok: false, msg: 'Oprichting kost ' + IT.eur(cost) + '.' };
     IT.spend(S, 'software', cost);
     p.founded = true; p.name = name || (S.company.name + ' Chat'); p.foundedDay = S.day; p.feats.chat = true;
@@ -445,7 +445,7 @@
     var a = S.platform.api;
     if (a.launched) return { ok: false, msg: 'API is al gelanceerd.' };
     if (!S.models.some(function (m) { return m.status === 'released' && IT.arch(m.arch).gen; })) return { ok: false, msg: 'Publiceer eerst een generatief model.' };
-    var cost = 8000; if (S.cash < cost) return { ok: false, msg: 'API-lancering kost ' + IT.eur(cost) + '.' };
+    var cost = 1500; if (S.cash < cost) return { ok: false, msg: 'API-lancering kost ' + IT.eur(cost) + '.' };
     IT.spend(S, 'software', cost);
     a.launched = true; a.aware = 0.05;
     var best = IT.maxBy(IT.playerModels(S), function (m) { return IT.modelOverall(S, m); });
