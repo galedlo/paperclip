@@ -98,6 +98,8 @@ IT.fmtDays = function (d) {
   return (d / 365).toFixed(1) + ' jr';
 };
 
+// market growth: fast for `fast` years after `start`, then mature ~3%/yr (no runaway exponentials)
+IT.grow = function (S, rate, start, fast) { var t = Math.max(0, IT.yearFrac(S.day) - start), f = fast || 15; return Math.pow(rate, Math.min(t, f)) * Math.pow(1.03, Math.max(0, t - f)); };
 IT.uid = function (S, p) { S.nextId = (S.nextId || 1) + 1; return (p || 'x') + S.nextId; };
 IT.hash = function (str) { var h = 2166136261; for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
 

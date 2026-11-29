@@ -38,6 +38,13 @@
   };
   IT.isStable = function (m) { return m.stable !== false && m.rel && ['full', 'staged', 'open', 'early'].indexOf(m.rel.stage) >= 0; };
   IT.segQ = function (S, m, seg, levels, hardOnly) {
+    var key = seg.id + (levels ? levels.join(',') : '') + (hardOnly ? 'h' : '');
+    var win = S.day >> 4;
+    if (!m._sq || m._sqw !== win || m._sqs !== m.skills) { m._sq = {}; m._sqw = win; m._sqs = m.skills; }
+    if (m._sq[key] != null) return m._sq[key];
+    return (m._sq[key] = IT.segQraw(S, m, seg, levels, hardOnly));
+  };
+  IT.segQraw = function (S, m, seg, levels, hardOnly) {
     var w = 0, s = 0, best = null;
     if (levels && levels.length) best = levels.reduce(function (b, id) { var l = D.levels.find(function (x) { return x.id === id; }); return (!l.reason || m.reason) && (!b || l.skill > b.skill) ? l : b; }, null);
     for (var c in seg.tasks) {
@@ -154,13 +161,14 @@
   // Utility of an offer for a segment. Shared by player tiers and competitors (same rules).
   IT.offerU = function (S, o, seg) {
     if (o.segs && o.segs.indexOf(seg.id) < 0) return -99;
-    var u = 3.2 * (o.q - IT.segExpect(S, seg));
+    var dq = o.q - IT.segExpect(S, seg);
+    var u = 3.2 * dq + (dq < -0.3 ? 4 * (dq + 0.3) : 0); // clearly outdated models lose users fast
     u += 1.4 * Math.log(Math.max(0.05, o.limSat));
     u += o.feat;
     u -= 3 * o.fail + o.lat;
     u += o.rep;
     var eff = o.price * (o.kind === 'family' ? 0.45 : 1) * (1 - 0.25 * (o.yearlyDisc || 0));
-    u -= seg.el * 1.25 * Math.pow(eff / seg.wtp, 0.85);
+    u -= seg.el * 1.25 * Math.pow(eff / (seg.wtp * IT.infl(S)), 0.85);
     if (o.price === 0) u += 0.35;
     if (o.ads) u -= seg.id === 'casual' ? 0.15 : 0.45;
     if (o.trial) u += Math.min(0.2, o.trial / 70);
@@ -180,7 +188,8 @@
     var qBest = IT.segQ(S, rs.best, seg, t.levels);
     var qCheap = IT.segQ(S, rs.cheap, seg, t.levels);
     var q = qBest - rs.loss * Math.max(0, qBest - qCheap);
-    var use = seg.use * IT.useMul(S, seg) * lm.tok;
+    // adverse selection: unlimited plans attract the heaviest users of each segment
+    var use = seg.use * IT.useMul(S, seg) * lm.tok * (t.unlimited ? 1 + 0.6 * seg.sig : 1);
     var L = IT.tierLimitDaily(t);
     var limSat = isFinite(L) ? IT.lnCappedMean(use, seg.sig, L) / use : 1;
     if (t.overage > 0 && isFinite(L)) limSat = limSat + (1 - limSat) * 0.6;
@@ -193,6 +202,14 @@
     };
   };
   IT.compOffers = function (S, seg) {
+    // cached for a few days per segment; competitor tiers/models change monthly
+    var w = S.day >> 2, C = S._coCache;
+    if (!C || C.w !== w) C = S._coCache = { w: w, d: {} };
+    var hit = C.d[seg.id];
+    if (hit) { hit.forEach(function (x) { x.o.fail = x.comp.fail || 0; }); return hit; }
+    return (C.d[seg.id] = IT.compOffersRaw(S, seg));
+  };
+  IT.compOffersRaw = function (S, seg) {
     var out = [];
     S.comps.forEach(function (c) {
       if (c.dead || !c.model || c.sectors.indexOf('ai') < 0 || !c.tiers) return;
@@ -206,10 +223,12 @@
     return out;
   };
 
+  IT.infl = function (S) { return Math.pow(1.02, Math.max(0, IT.yearFrac(S.day) - 2020)); };
   IT.useMul = function (S, seg) { return (S.world.useMul && S.world.useMul[seg.id]) || 1; };
   IT.segTAM = function (S, seg) {
     var a = S.world.adopt[seg.id] || 0;
-    return seg.tam * a * S.diff.demand * (S.world.econ || 1);
+    var growth = Math.min(3, 1 + 0.015 * Math.max(0, IT.yearFrac(S.day) - 2025)); // population & new use cases
+    return seg.tam * a * growth * S.diff.demand * (S.world.econ || 1);
   };
 
   // ---------- main daily tick ----------
@@ -261,9 +280,10 @@
         stats.bySeg[seg.id] = (stats.bySeg[seg.id] || 0) + nu;
       });
       // competitor users in this segment
+      var denomComps = Math.exp(u0) + IT.sum(comps, function (y) { return Math.exp(y.u); });
       comps.forEach(function (x) {
         var c = x.c.comp;
-        var share = aw * Math.exp(x.u) / denomAll + (1 - aw) * Math.exp(x.u) / (Math.exp(u0) + IT.sum(comps, function (y) { return Math.exp(y.u); }));
+        var share = aw * Math.exp(x.u) / denomAll + (1 - aw) * Math.exp(x.u) / denomComps;
         var key = x.c.ct.name;
         c.users[seg.id + ':' + key] = IT.lerp(c.users[seg.id + ':' + key] || 0, tam * share, 0.03);
       });
@@ -290,7 +310,7 @@
     var allTok = IT.sum(tiers, function (t) { return stats.byTier[t.id].tokens; }) + api.tokens;
     if (p.freeThrottle && freeTok > 0) { p.failFree = Math.min(1, failTot * allTok / freeTok); p.failPaid = Math.max(0, (failTot * allTok - freeTok * p.failFree) / Math.max(1, allTok - freeTok)); }
     else { p.failFree = failTot; p.failPaid = failTot; }
-    p.latPen = Math.max(0, cap.util - 0.75) * 0.8;
+    p.latPen = Math.min(1.2, Math.max(0, cap.util - 0.75) * 0.8);
     p.ttft = 0.25 * (1 + 4 * Math.max(0, Math.min(3, cap.util) - 0.7)) / Math.max(0.3, S.tech.mult.inferEff || 1);
     // ---------- revenue & costs ----------
     var satW = 0, satN = 0;
@@ -379,7 +399,7 @@
   // ---------- API ----------
   IT.apiTAM = function (S) { // € per day spent on model APIs worldwide
     var a = S.world.adopt.dev || 0, y = IT.yearFrac(S.day);
-    return (6e4 + 2.8e7 * a * a) * Math.pow(1.3, Math.max(0, y - 2025)) * (S.world.econ || 1) * S.diff.demand * (1 + (S.world.apiBoom || 0));
+    return (6e4 + 2.8e7 * a * a) * IT.grow(S, 1.3, 2025, 10) * (S.world.econ || 1) * S.diff.demand * (1 + (S.world.apiBoom || 0));
   };
   IT.apiRefPrice = function (S) { return Math.max(0.05, S.world.apiRef || 5); };
   IT.tickApi = function (S, demand) {
@@ -398,15 +418,16 @@
         mine = { q: IT.segQ(S, best, seg), price: blend, rel: 1 - (S.platform.failPaid || 0), m: best, ms: ms };
       }
     }
-    var U = function (o) { return 3 * (o.q - IT.segExpect(S, seg)) - 1.4 * Math.log(Math.max(0.01, o.price) / ref) - 4 * (1 - o.rel) + (o.open ? 0.2 : 0); };
-    var den = Math.exp(0.3) + IT.sum(offers, function (o) { return Math.exp(U(o)); }) + (mine ? Math.exp(U(mine) + (a.rate - 1) * 0.15 - (a.prepaid ? 0.25 : 0) + (S.rep.openSource - 50) / 200 + (a.sla ? 0.15 : 0)) * (a.aware || 0.1) : 0);
+    // price utility saturates (dirt-cheap junk is still junk); weak models are penalised harder
+    var U = function (o) { var dq = o.q - IT.segExpect(S, seg); return 3 * dq + (dq < -0.25 ? 5 * (dq + 0.25) : 0) - 1.4 * Math.log(Math.max(ref / 6, o.price) / ref) - 4 * (1 - o.rel) + (o.open ? 0.2 : 0); };
+    var den = Math.exp(1.2) + IT.sum(offers, function (o) { return Math.exp(U(o)); }) + (mine ? Math.exp(U(mine) + (a.rate - 1) * 0.15 - (a.prepaid ? 0.25 : 0) + (S.rep.openSource - 50) / 200 + (a.sla ? 0.15 : 0)) * (a.aware || 0.1) : 0);
     offers.forEach(function (o) { o.c.apiShare = Math.exp(U(o)) / den; o.c.apiRev = tam * o.c.apiShare; });
     if (!mine) { a.share = 0; return res; }
     var share = Math.exp(U(mine) + (a.rate - 1) * 0.15 - (a.prepaid ? 0.25 : 0) + (S.rep.openSource - 50) / 200 + (a.sla ? 0.15 : 0)) * (a.aware || 0.1) / den;
     a.share = IT.lerp(a.share || 0, share, 0.05);
     var spend = tam * a.share * (1 + (a.viral || 0));
-    // volume responds to price (cheaper = more usage)
-    var tokens = spend / mine.price * 1e6 * Math.pow(ref / Math.max(0.01, mine.price), 0.25);
+    // developers spend a share of their budget; cheaper tokens mean more volume, not more euros
+    var tokens = spend / Math.max(0.0005, mine.price) * 1e6;
     var abuse = (IT.has(S, 'abuse_ml') ? 0.01 : 0.05) / (1 + IT.staffPower(S, 'sec') * 0.1);
     var bad = a.prepaid ? 0.002 : 0.025;
     var rev = tokens / 1e6 * mine.price * (1 - abuse - bad) + (a.batchShare || 0) * 0;

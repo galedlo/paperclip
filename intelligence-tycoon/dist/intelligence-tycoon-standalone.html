@@ -270,6 +270,8 @@ IT.fmtDays = function (d) {
   return (d / 365).toFixed(1) + ' jr';
 };
 
+// market growth: fast for `fast` years after `start`, then mature ~3%/yr (no runaway exponentials)
+IT.grow = function (S, rate, start, fast) { var t = Math.max(0, IT.yearFrac(S.day) - start), f = fast || 15; return Math.pow(rate, Math.min(t, f)) * Math.pow(1.03, Math.max(0, t - f)); };
 IT.uid = function (S, p) { S.nextId = (S.nextId || 1) + 1; return (p || 'x') + S.nextId; };
 IT.hash = function (str) { var h = 2166136261; for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
 
@@ -1308,7 +1310,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
       id: IT.uid(S, 'm'), owner: 'player', name: d.name, version: d.version || '1', arch: d.arch, design: JSON.parse(JSON.stringify(d)),
       params: est.params, active: est.active, ctx: d.ctx, mods: (d.mods || ['text']).slice(), status: 'training', created: S.day,
       quant: d.quant || 'none', kvPerTok: est.st.kvPerTok, ctxCost: est.st.ctxCost, speedMul: 1, reason: false, sft: false, pref: false,
-      imageGen: !!est.st.arch.imageGen, contam: est.mix.con, dataQ: est.mix.q, mixSnap: est.mix.mix, tokens: est.tokens, series: d.name, post: [], stable: true
+      imageGen: !!est.st.arch.imageGen, trainCfg: { par: JSON.parse(JSON.stringify(t.par || {})), accum: t.accum, ckptAct: t.ckptAct, mixed: t.mixed, opt: t.opt, batch: t.batch, lr: t.lr, sched: t.sched, clip: t.clip, ckptEvery: t.ckptEvery, offload: t.offload }, contam: est.mix.con, dataQ: est.mix.q, mixSnap: est.mix.mix, tokens: est.tokens, series: d.name, post: [], stable: true
     };
     var job = {
       id: IT.uid(S, 'j'), kind: 'pretrain', model: m.id, cfg: JSON.parse(JSON.stringify(t)), design: m.design, done: 0, total: est.flops, status: 'queued',
@@ -1493,14 +1495,14 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
       var draft = S.models.find(function (x) { return x.id === o.other; });
       if (!draft || draft.params > m.params * 0.25) return { ok: false, msg: 'Kies een draft-model van maximaal 25% van de grootte.' };
     }
-    var cfg = JSON.parse(JSON.stringify(o.cfg || IT.defaultTrain(S)));
+    var cfg = Object.assign(IT.defaultTrain(S), JSON.parse(JSON.stringify(o.cfg || (kind !== 'distill' && m.trainCfg) || {})));
     cfg.systems = o.systems || cfg.systems || []; cfg.cloud = o.cloud || cfg.cloud; cfg.epochs = 1; cfg.datasets = dsIds;
     if (kind === 'qlora' || kind === 'lora') { cfg.offload = false; }
     var nm = {
       id: IT.uid(S, 'm'), owner: 'player', name: kind === 'distill' ? (o.name || m.name + ' Mini') : m.name, version: kind === 'distill' ? '1' : IT.bumpVersion(S, m),
       arch: nd.arch, design: nd, params: newParams, active: newActive, ctx: nd.ctx, mods: (nd.mods || m.mods).slice(), status: 'training', created: S.day,
       quant: kind === 'quant' ? (o.quant || 'int8') : m.quant, kvPerTok: m.kvPerTok, ctxCost: m.ctxCost, speedMul: m.speedMul, reason: m.reason, sft: m.sft, pref: m.pref,
-      imageGen: m.imageGen, contam: m.contam, dataQ: m.dataQ, mixSnap: m.mixSnap, tokens: m.tokens, series: m.series, post: m.post.concat([kind]), parent: m.id, skills: JSON.parse(JSON.stringify(m.skills)), stable: kind !== 'rl' || !!o.stable
+      imageGen: m.imageGen, contam: m.contam, dataQ: m.dataQ, mixSnap: m.mixSnap, tokens: m.tokens, series: m.series, post: m.post.concat([kind]), parent: m.id, trainCfg: m.trainCfg, skills: JSON.parse(JSON.stringify(m.skills)), stable: kind !== 'rl' || !!o.stable
     };
     if (kind === 'distill') { var s2 = IT.designStats(S, nd); nm.kvPerTok = s2.kvPerTok; nm.ctxCost = s2.ctxCost; nm.post = ['distill']; nm.speedMul = 1; nm.quant = 'none'; }
     var job = { id: IT.uid(S, 'j'), kind: kind, model: nm.id, src: m.id, opts: JSON.parse(JSON.stringify(o)), cfg: cfg, design: kind === 'qlora' ? Object.assign({}, nd, { prec: 'fp16' }) : nd, tokens: tokens, mix: mix, done: 0, total: flops, status: 'queued', ckpt: 0, ckptDay: S.day, cost: 0, loss: [] };
@@ -1700,7 +1702,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     var def = IT.dataOps[op]; o = o || {};
     if (def.tech && !IT.has(S, def.tech)) return { ok: false, msg: def.name + ' vereist onderzoek.' };
     var ds = o.ds ? S.datasets.find(function (x) { return x.id === o.ds; }) : null;
-    if (op !== 'collect' && op !== 'synth' && !ds) return { ok: false, msg: 'Kies een dataset.' };
+    if (op !== 'collect' && op !== 'synth' && op !== 'annotate' && !ds) return { ok: false, msg: 'Kies een dataset.' };
     if (ds && ds.busy) return { ok: false, msg: 'Dataset wordt al verwerkt.' };
     var tokens, cost, days, label;
     var pw = IT.dataPower(S);
@@ -1845,6 +1847,13 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
   };
   IT.isStable = function (m) { return m.stable !== false && m.rel && ['full', 'staged', 'open', 'early'].indexOf(m.rel.stage) >= 0; };
   IT.segQ = function (S, m, seg, levels, hardOnly) {
+    var key = seg.id + (levels ? levels.join(',') : '') + (hardOnly ? 'h' : '');
+    var win = S.day >> 4;
+    if (!m._sq || m._sqw !== win || m._sqs !== m.skills) { m._sq = {}; m._sqw = win; m._sqs = m.skills; }
+    if (m._sq[key] != null) return m._sq[key];
+    return (m._sq[key] = IT.segQraw(S, m, seg, levels, hardOnly));
+  };
+  IT.segQraw = function (S, m, seg, levels, hardOnly) {
     var w = 0, s = 0, best = null;
     if (levels && levels.length) best = levels.reduce(function (b, id) { var l = D.levels.find(function (x) { return x.id === id; }); return (!l.reason || m.reason) && (!b || l.skill > b.skill) ? l : b; }, null);
     for (var c in seg.tasks) {
@@ -1961,13 +1970,14 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
   // Utility of an offer for a segment. Shared by player tiers and competitors (same rules).
   IT.offerU = function (S, o, seg) {
     if (o.segs && o.segs.indexOf(seg.id) < 0) return -99;
-    var u = 3.2 * (o.q - IT.segExpect(S, seg));
+    var dq = o.q - IT.segExpect(S, seg);
+    var u = 3.2 * dq + (dq < -0.3 ? 4 * (dq + 0.3) : 0); // clearly outdated models lose users fast
     u += 1.4 * Math.log(Math.max(0.05, o.limSat));
     u += o.feat;
     u -= 3 * o.fail + o.lat;
     u += o.rep;
     var eff = o.price * (o.kind === 'family' ? 0.45 : 1) * (1 - 0.25 * (o.yearlyDisc || 0));
-    u -= seg.el * 1.25 * Math.pow(eff / seg.wtp, 0.85);
+    u -= seg.el * 1.25 * Math.pow(eff / (seg.wtp * IT.infl(S)), 0.85);
     if (o.price === 0) u += 0.35;
     if (o.ads) u -= seg.id === 'casual' ? 0.15 : 0.45;
     if (o.trial) u += Math.min(0.2, o.trial / 70);
@@ -1987,7 +1997,8 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     var qBest = IT.segQ(S, rs.best, seg, t.levels);
     var qCheap = IT.segQ(S, rs.cheap, seg, t.levels);
     var q = qBest - rs.loss * Math.max(0, qBest - qCheap);
-    var use = seg.use * IT.useMul(S, seg) * lm.tok;
+    // adverse selection: unlimited plans attract the heaviest users of each segment
+    var use = seg.use * IT.useMul(S, seg) * lm.tok * (t.unlimited ? 1 + 0.6 * seg.sig : 1);
     var L = IT.tierLimitDaily(t);
     var limSat = isFinite(L) ? IT.lnCappedMean(use, seg.sig, L) / use : 1;
     if (t.overage > 0 && isFinite(L)) limSat = limSat + (1 - limSat) * 0.6;
@@ -2000,6 +2011,14 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     };
   };
   IT.compOffers = function (S, seg) {
+    // cached for a few days per segment; competitor tiers/models change monthly
+    var w = S.day >> 2, C = S._coCache;
+    if (!C || C.w !== w) C = S._coCache = { w: w, d: {} };
+    var hit = C.d[seg.id];
+    if (hit) { hit.forEach(function (x) { x.o.fail = x.comp.fail || 0; }); return hit; }
+    return (C.d[seg.id] = IT.compOffersRaw(S, seg));
+  };
+  IT.compOffersRaw = function (S, seg) {
     var out = [];
     S.comps.forEach(function (c) {
       if (c.dead || !c.model || c.sectors.indexOf('ai') < 0 || !c.tiers) return;
@@ -2013,10 +2032,12 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     return out;
   };
 
+  IT.infl = function (S) { return Math.pow(1.02, Math.max(0, IT.yearFrac(S.day) - 2020)); };
   IT.useMul = function (S, seg) { return (S.world.useMul && S.world.useMul[seg.id]) || 1; };
   IT.segTAM = function (S, seg) {
     var a = S.world.adopt[seg.id] || 0;
-    return seg.tam * a * S.diff.demand * (S.world.econ || 1);
+    var growth = Math.min(3, 1 + 0.015 * Math.max(0, IT.yearFrac(S.day) - 2025)); // population & new use cases
+    return seg.tam * a * growth * S.diff.demand * (S.world.econ || 1);
   };
 
   // ---------- main daily tick ----------
@@ -2068,9 +2089,10 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
         stats.bySeg[seg.id] = (stats.bySeg[seg.id] || 0) + nu;
       });
       // competitor users in this segment
+      var denomComps = Math.exp(u0) + IT.sum(comps, function (y) { return Math.exp(y.u); });
       comps.forEach(function (x) {
         var c = x.c.comp;
-        var share = aw * Math.exp(x.u) / denomAll + (1 - aw) * Math.exp(x.u) / (Math.exp(u0) + IT.sum(comps, function (y) { return Math.exp(y.u); }));
+        var share = aw * Math.exp(x.u) / denomAll + (1 - aw) * Math.exp(x.u) / denomComps;
         var key = x.c.ct.name;
         c.users[seg.id + ':' + key] = IT.lerp(c.users[seg.id + ':' + key] || 0, tam * share, 0.03);
       });
@@ -2097,7 +2119,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     var allTok = IT.sum(tiers, function (t) { return stats.byTier[t.id].tokens; }) + api.tokens;
     if (p.freeThrottle && freeTok > 0) { p.failFree = Math.min(1, failTot * allTok / freeTok); p.failPaid = Math.max(0, (failTot * allTok - freeTok * p.failFree) / Math.max(1, allTok - freeTok)); }
     else { p.failFree = failTot; p.failPaid = failTot; }
-    p.latPen = Math.max(0, cap.util - 0.75) * 0.8;
+    p.latPen = Math.min(1.2, Math.max(0, cap.util - 0.75) * 0.8);
     p.ttft = 0.25 * (1 + 4 * Math.max(0, Math.min(3, cap.util) - 0.7)) / Math.max(0.3, S.tech.mult.inferEff || 1);
     // ---------- revenue & costs ----------
     var satW = 0, satN = 0;
@@ -2186,7 +2208,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
   // ---------- API ----------
   IT.apiTAM = function (S) { // € per day spent on model APIs worldwide
     var a = S.world.adopt.dev || 0, y = IT.yearFrac(S.day);
-    return (6e4 + 2.8e7 * a * a) * Math.pow(1.3, Math.max(0, y - 2025)) * (S.world.econ || 1) * S.diff.demand * (1 + (S.world.apiBoom || 0));
+    return (6e4 + 2.8e7 * a * a) * IT.grow(S, 1.3, 2025, 10) * (S.world.econ || 1) * S.diff.demand * (1 + (S.world.apiBoom || 0));
   };
   IT.apiRefPrice = function (S) { return Math.max(0.05, S.world.apiRef || 5); };
   IT.tickApi = function (S, demand) {
@@ -2205,15 +2227,16 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
         mine = { q: IT.segQ(S, best, seg), price: blend, rel: 1 - (S.platform.failPaid || 0), m: best, ms: ms };
       }
     }
-    var U = function (o) { return 3 * (o.q - IT.segExpect(S, seg)) - 1.4 * Math.log(Math.max(0.01, o.price) / ref) - 4 * (1 - o.rel) + (o.open ? 0.2 : 0); };
-    var den = Math.exp(0.3) + IT.sum(offers, function (o) { return Math.exp(U(o)); }) + (mine ? Math.exp(U(mine) + (a.rate - 1) * 0.15 - (a.prepaid ? 0.25 : 0) + (S.rep.openSource - 50) / 200 + (a.sla ? 0.15 : 0)) * (a.aware || 0.1) : 0);
+    // price utility saturates (dirt-cheap junk is still junk); weak models are penalised harder
+    var U = function (o) { var dq = o.q - IT.segExpect(S, seg); return 3 * dq + (dq < -0.25 ? 5 * (dq + 0.25) : 0) - 1.4 * Math.log(Math.max(ref / 6, o.price) / ref) - 4 * (1 - o.rel) + (o.open ? 0.2 : 0); };
+    var den = Math.exp(1.2) + IT.sum(offers, function (o) { return Math.exp(U(o)); }) + (mine ? Math.exp(U(mine) + (a.rate - 1) * 0.15 - (a.prepaid ? 0.25 : 0) + (S.rep.openSource - 50) / 200 + (a.sla ? 0.15 : 0)) * (a.aware || 0.1) : 0);
     offers.forEach(function (o) { o.c.apiShare = Math.exp(U(o)) / den; o.c.apiRev = tam * o.c.apiShare; });
     if (!mine) { a.share = 0; return res; }
     var share = Math.exp(U(mine) + (a.rate - 1) * 0.15 - (a.prepaid ? 0.25 : 0) + (S.rep.openSource - 50) / 200 + (a.sla ? 0.15 : 0)) * (a.aware || 0.1) / den;
     a.share = IT.lerp(a.share || 0, share, 0.05);
     var spend = tam * a.share * (1 + (a.viral || 0));
-    // volume responds to price (cheaper = more usage)
-    var tokens = spend / mine.price * 1e6 * Math.pow(ref / Math.max(0.01, mine.price), 0.25);
+    // developers spend a share of their budget; cheaper tokens mean more volume, not more euros
+    var tokens = spend / Math.max(0.0005, mine.price) * 1e6;
     var abuse = (IT.has(S, 'abuse_ml') ? 0.01 : 0.05) / (1 + IT.staffPower(S, 'sec') * 0.1);
     var bad = a.prepaid ? 0.002 : 0.025;
     var rev = tokens / 1e6 * mine.price * (1 - abuse - bad) + (a.batchShare || 0) * 0;
@@ -2469,7 +2492,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     var f = S.founder, fp = 0.9 + f.sk[{ research: 'res', engineer: 'ai', data: 'ai', manage: 'mgmt', sales: 'neg', consult: 'ai' }[f.task] || 'ai'] / 40;
     var roleOf = { research: 'res', engineer: 'sw', data: 'data', sales: 'sales' }[f.task];
     if (roleOf) pw[roleOf] = (pw[roleOf] || 0) + fp;
-    if (f.task === 'research') { pw.ml = (pw.ml || 0) + 0.25; pw.hw = (pw.hw || 0) + 0.25 * f.sk.hw / 30; }
+    S._founderRP = f.task === 'research' ? fp : 0; // the founder is a generalist researcher
     S._sp = pw; S._mgmtF = mgmtF; S._mgrCap = mgrCap;
   };
   IT.staffPower = function (S, role) { return (S._sp && S._sp[role]) || 0; };
@@ -2547,7 +2570,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     var computeRP = IT.sum(S.systems.filter(function (s) { return s.assign === 'research' && IT.sysUsable(S, s); }), function (s) { return Math.sqrt(IT.sysFlops(S, s, 'fp16') / 1e15) * 3; });
     S.projects.slice().forEach(function (p) {
       if (p.paused) return;
-      var pw = IT.staffPower(S, p.role) || (p.role !== 'res' ? IT.staffPower(S, 'res') * 0.3 : 0);
+      var pw = IT.staffPower(S, p.role) + (p.kind === 'research' && p.role !== 'res' ? (S._founderRP || 0) * 0.8 + IT.staffPower(S, 'res') * 0.25 : 0);
       if (p.role === 'hpc' && !IT.staffPower(S, 'hpc')) pw = IT.staffPower(S, 'hw') * 0.5 + IT.staffPower(S, 'res') * 0.2;
       var share = pw * p.prio / Math.max(1, byRole[p.role]);
       var rate = share * (p.kind === 'research' ? rpMult : 1) * (p.mode ? IT.devModes[p.mode].speed : 1);
@@ -2656,9 +2679,11 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
       var o = { id: IT.uid(S, 'k'), kind: kd.k, name: name, client: IT.pick(S, ['Brightbank', 'MediCore', 'Logistix', 'Gemeente Noordstad', 'RetailHub', 'Telcon', 'Insura', 'EduNet', 'AgriData', 'Shipwise', 'NovaPharma', 'CityGrid']), expires: S.day + 30, deadline: 0, pay: 0, pen: 0 };
       if (kd.k === 'model') {
         var cat = catFor[name] || 'lang';
-        var bs = best ? (IT.scoreFor(S, best.skills[cat], cat) || 0) : 25;
+        // clients judge on a task-appropriate benchmark generation, not on the frontier one
+        var gen = IT.clamp(Math.round(IT.rrange(S, -0.4, 0.9) + Math.log10(scale) * 0.8 + (y - 2012) * 0.12), 0, IT.benchGen(S, cat));
+        var bs = best ? (IT.scoreFor(S, best.skills[cat], cat, gen) || 0) : 25;
         var req = IT.clamp(Math.round(bs + IT.rrange(S, -15, 22)), 15, 97);
-        o.cat = cat; o.req = req; o.deadline = IT.rint(S, 40, 150); o.pay = Math.round(1200 * mag * (1 + req / 50)); o.pen = Math.round(o.pay * 0.3);
+        o.cat = cat; o.req = req; o.gen = gen; o.deadline = IT.rint(S, 40, 150); o.pay = Math.round(1200 * mag * (1 + req / 50)); o.pen = Math.round(o.pay * 0.3);
         if (cat === 'vision') o.pay = Math.round(o.pay * 1.3);
       } else if (kd.k === 'data') {
         o.dom = IT.pick(S, ['text', 'code', 'science', 'business', 'multi']); o.tokens = Math.round(2e8 * Math.pow(10, 0.18 * (y - 2012)) * (0.5 + IT.rnd(S))); o.q = IT.clamp(0.55 + IT.rnd(S) * 0.3, 0.5, 0.9);
@@ -2667,13 +2692,13 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
         o.tflops = Math.round(4 * Math.pow(10, 0.3 * (y - 2012)) * (0.5 + IT.rnd(S) * 2)); o.days = IT.rint(S, 20, 120);
         o.pay = Math.round(o.tflops * o.days * 0.06 * (1 + (S.world.cloudIdx || 1)) / Math.pow(1.25, y - 2012) * 3); o.deadline = 14; o.pen = Math.round(o.pay * 0.4);
       } else if (kd.k === 'optimize') {
-        o.cat = 'general'; var bs2 = best ? IT.scoreFor(S, best.skills.general, 'general') || 0 : 20; o.req = IT.clamp(Math.round(bs2 - IT.rrange(S, 5, 25)), 10, 90);
+        o.cat = 'general'; o.gen = Math.max(0, IT.benchGen(S, 'general') - 1); var bs2 = best ? IT.scoreFor(S, best.skills.general, 'general', o.gen) || 0 : 20; o.req = IT.clamp(Math.round(bs2 - IT.rrange(S, 5, 25)), 10, 90);
         o.maxCost = best ? +((best.econ || IT.modelEcon(S, best)).costPerM * IT.rrange(S, 0.25, 0.7)).toPrecision(2) : 1;
         o.deadline = IT.rint(S, 40, 120); o.pay = Math.round(2500 * mag); o.pen = Math.round(o.pay * 0.3);
       } else if (kd.k === 'consult') {
         o.days = IT.rint(S, 5, 20); o.pay = Math.round(o.days * 260 * (1 + S.founder.sk.ai / 40) * Math.pow(1.03, y - 2012)); o.deadline = o.days + 30; o.pen = 0;
       } else {
-        o.cat = 'reliab'; var bs3 = best ? IT.scoreFor(S, best.skills.reliab, 'reliab') || 0 : 20; o.req = IT.clamp(Math.round(bs3 + IT.rrange(S, -10, 10)), 20, 95);
+        o.cat = 'reliab'; o.gen = Math.max(0, IT.benchGen(S, 'reliab') - 1); var bs3 = best ? IT.scoreFor(S, best.skills.reliab, 'reliab', o.gen) || 0 : 20; o.req = IT.clamp(Math.round(bs3 + IT.rrange(S, -10, 10)), 20, 95);
         o.months = IT.rint(S, 6, 36); o.monthly = Math.round(8000 * mag * (name === 'Overheidsopdracht' ? 2 : 1)); o.pay = o.monthly; o.deadline = 60; o.pen = Math.round(o.monthly * 3);
         o.needSec = name === 'Overheidsopdracht' ? 3 : 0;
       }
@@ -2691,8 +2716,8 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     return { ok: true };
   };
   IT.contractEligible = function (S, o) {
-    if (o.kind === 'model' || o.kind === 'enterprise') return S.models.filter(function (m) { return (m.status === 'ready' || m.status === 'released') && (IT.scoreFor(S, m.skills[o.cat], o.cat) || 0) >= o.req; });
-    if (o.kind === 'optimize') return S.models.filter(function (m) { return (m.status === 'ready' || m.status === 'released') && (IT.scoreFor(S, m.skills.general, 'general') || 0) >= o.req && (m.econ || IT.modelEcon(S, m)).costPerM <= o.maxCost; });
+    if (o.kind === 'model' || o.kind === 'enterprise') return S.models.filter(function (m) { return (m.status === 'ready' || m.status === 'released') && m.skills && (IT.scoreFor(S, m.skills[o.cat], o.cat, o.gen) || 0) >= o.req; });
+    if (o.kind === 'optimize') return S.models.filter(function (m) { return (m.status === 'ready' || m.status === 'released') && m.skills && (IT.scoreFor(S, m.skills.general, 'general', o.gen) || 0) >= o.req && (m.econ || IT.modelEcon(S, m)).costPerM <= o.maxCost; });
     if (o.kind === 'data') return S.datasets.filter(function (d) { return !d.busy && d.dom === o.dom && d.tokens >= o.tokens && d.q >= o.q; });
     if (o.kind === 'compute') return S.systems.filter(function (s) { return s.assign === 'idle' && IT.sysUsable(S, s); });
     return [];
@@ -2805,7 +2830,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     var f = S.fin;
     if (S.cash < 0) {
       f.negDays = (f.negDays || 0) + 1;
-      IT.spend(S, 'interest', -S.cash * 0.18 / 365);
+      if (!S.flags.noBankrupt || S.cash > -1e8) IT.spend(S, 'interest', -S.cash * 0.18 / 365);
       if (f.negDays === 1) IT.alert(S, 'Negatief saldo! Activeer het noodplan of zoek financiering.', 'bad');
       var lim = { casual: 120, normal: 60, realistic: 40, hardcore: 25 }[S.diffName] || 60;
       if (S.diffName === 'custom') lim = 60;
@@ -3001,7 +3026,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
       var tot = IT.sum(Object.values(c.users || {}));
       var t = S.platform.tiers.find(function (x) { return x.price > 0; }) || S.platform.tiers[0];
       if (t) D.segments.forEach(function (sg) { S.platform.aware[sg.id] = Math.min(0.98, (S.platform.aware[sg.id] || 0) + 0.15); });
-      c.dead = true; c.integrated = true;
+      c.dead = true; c.integrated = true; c.users = {}; S._coCache = null;
       IT.news(S, S.company.name + ' integreert ' + c.name + ': ' + IT.fmtNum(tot) + ' gebruikers migreren.', 'good');
     } else IT.news(S, S.company.name + ' neemt ' + c.name + ' over voor ' + IT.eur(price) + '. Het wordt een dochterbedrijf.', 'good');
     S.staff.forEach(function (e) { e.morale = Math.max(0, e.morale - 3); });
@@ -3210,7 +3235,8 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
       var good = Math.floor(n * Math.pow(ev.yield, pr.spec.chiplets) * shortage), salv = Math.floor(n * ev.salvage * shortage);
       pr.stock += good; pr.salvage += salv; pr.made += good + salv;
       IT.news(S, 'Productie ' + pr.name + ': ' + good + ' chips (top-bin) + ' + salv + ' salvage-bin uit ' + o.wafers + ' wafers.', 'good');
-      if (pr.stock + pr.salvage > IT.warehouseCap(S)) { var lost = pr.stock + pr.salvage - IT.warehouseCap(S); pr.stock = Math.max(0, pr.stock - lost); IT.news(S, 'Magazijn vol: ' + lost + ' chips moesten worden afgeschreven.', 'bad'); }
+      var allUnits = IT.sum(S.chips.products, function (x) { return x.stock + x.salvage; });
+      if (allUnits > IT.warehouseCap(S)) { var lost = allUnits - IT.warehouseCap(S); var ls = Math.min(pr.salvage, lost); pr.salvage -= ls; pr.stock = Math.max(0, pr.stock - (lost - ls)); IT.spend(S, 'writeoff', lost * pr.ev.unit * 0.3); IT.news(S, 'Magazijn vol: ' + lost + ' chips afgeschreven. Huur een logistiek centrum.', 'bad'); }
     });
     IT.tickGpuSales(S);
   };
@@ -3248,7 +3274,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
   IT.warehouseCap = function (S) { return 5000 + S.buildings.filter(function (b) { return b.type === 'warehouse'; }).length * 200000; };
   IT.inventoryValue = function (S) { return IT.sum(S.chips.products, function (p) { return (p.stock + p.salvage * 0.7) * p.ev.unit; }); };
   // GPU market: player chips compete with vendor GPUs on perf/€, perf/W and ecosystem
-  IT.gpuMarketSize = function (S) { var y = IT.yearFrac(S.day); return (3e7 * Math.pow(1.12, y - 2012) + 2.2e8 * Math.pow(S.world.adopt.dev || 0, 1.5)) * (0.6 + S.world.hype * 0.8) * (S.world.econ || 1); };
+  IT.gpuMarketSize = function (S) { var y = IT.yearFrac(S.day); return (3e7 * IT.grow(S, 1.12, 2012, 25) + 2.2e8 * Math.pow(S.world.adopt.dev || 0, 1.5) * IT.grow(S, 1.1, 2025, 10)) * (0.6 + S.world.hype * 0.8) * (S.world.econ || 1); };
   IT.tickGpuSales = function (S) {
     var avail = IT.allGpus(S).filter(function (g) { return IT.gpuAvailable(S, g) && !g.own && S.day - IT.releaseDay(g) < 365 * 3; });
     var U = function (perf, price, w, eco) { return 2.2 * Math.log(perf / price * 1000) + 0.6 * Math.log(perf / w) + eco; };
@@ -3375,7 +3401,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
   };
 
   // ---------- cloud ----------
-  IT.cloudDemand = function (S) { var y = IT.yearFrac(S.day); return (4e4 * Math.pow(1.35, y - 2012) + 3e7 * Math.pow(S.world.adopt.dev || 0, 1.3)) * (0.6 + S.world.hype * 0.7) * (S.world.econ || 1); }; // € per day worldwide GPU rental demand
+  IT.cloudDemand = function (S) { var y = IT.yearFrac(S.day); return (4e4 * IT.grow(S, 1.35, 2012, 16) + 3e7 * Math.pow(S.world.adopt.dev || 0, 1.3) * IT.grow(S, 1.15, 2025, 10)) * (0.6 + S.world.hype * 0.7) * (S.world.econ || 1); }; // € per day worldwide GPU rental demand
   IT.tickCloud = function (S) {
     var c = S.cloud;
     var rented = S.systems.filter(function (s) { return s.assign === 'rent' && IT.sysUsable(S, s); });
@@ -3447,8 +3473,11 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     eff *= (tl > 8 ? 1.035 : 1) * (tl > 9 ? 1.02 : 1) * (tl > 11 ? 1.18 : 1) * (tl > 13 ? 1.1 : 1) * Math.pow(1.015, Math.max(0, tl - 14)) * (c.effBonus && tl > 9 ? 1.12 : 1);
     var ratio = c.focus === 'efficient' ? 60 : 20;
     var N = Math.sqrt(C / (6 * ratio)), Dt = N * ratio;
-    var dataCap = 4e10 * Math.pow(10, 0.26 * Math.min(tl, y - 2012 + 1));
+    var dataCap = Math.min(4e10 * Math.pow(10, 0.26 * Math.min(tl, y - 2012 + 1)), 1.5e14 * IT.grow(S, 1.08, 2030, 20));
     if (Dt > dataCap) { Dt = dataCap; N = C / (6 * Dt); }
+    // serving economics cap model size; extra compute goes into more (synthetic) tokens instead
+    var Nmax = 4e12 * IT.grow(S, 1.08, 2026, 25);
+    if (N > Nmax) { N = Nmax; Dt = Math.min(C / (6 * N), dataCap * 3); }
     var dq = 0.55 + Math.min(0.35, tl * 0.025);
     var dEff = Dt * (0.35 + 0.8 * dq) * 0.95;
     var fam = function (e) { var L = E0 + 406.4 / Math.pow(Math.max(10, N * e), 0.34) + 410.7 / Math.pow(Math.max(1e3, dEff), 0.28); return Math.log10(1 / (L - E0)); };
@@ -3472,7 +3501,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
   IT.compMfu = function (c) { return c.techLevel < 4.5 ? 0.12 : c.techLevel < 8 ? 0.3 : 0.4; };
   IT.compTiers = function (S, c) {
     var tl = c.techLevel, y = IT.yearFrac(S.day);
-    var p = c.price * (c.priceMod || 1), t = [];
+    var p = c.price * (c.priceMod || 1) * IT.infl(S), t = [];
     var feats = ['chat']; if (tl > 10) feats.push('files', 'vision'); if (tl > 11) feats.push('voice', 'imagegen', 'memory', 'tools'); if (tl > 12) feats.push('reasoning', 'research', 'codeagent', 'projects', 'collab', 'privacy'); if (tl > 13) feats.push('agents', 'computer');
     t.push({ name: 'Free', price: 0, lim: 25000 * (c.limMod || 1), levels: ['standard'], feats: feats.slice(0, 4), kind: 'consumer', cheap: true, ads: c.focus === 'consumer' });
     t.push({ name: 'Plus', price: Math.round(20 * p * (c.id === 'deepriver' ? 0.5 : 1)), lim: 400000 * (c.limMod || 1), levels: c.model && c.model.reason ? ['standard', 'medium', 'high'] : ['standard'], feats: feats, kind: 'consumer', priority: 1 });
@@ -3489,6 +3518,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     var bestDc = IT.maxBy(IT.allGpus(S).filter(function (g) { return IT.gpuAvailable(S, g) && !g.own && (g.cls === 'datacenter' || y < 2014); }), function (g) { return IT.flopsAt(g, 'fp16') / IT.gpuPrice(S, g); }) || D.gpus[1];
     var flopsPerEur = IT.flopsAt(bestDc, 'fp16') * 1e12 / (IT.gpuPrice(S, bestDc) * 1.6);
     var playerU = S.platform.stats ? S.platform.stats.paid : 0;
+    var allUsers = (S.platform.stats ? S.platform.stats.users : 0) + IT.sum(S.comps, function (c) { return c.dead ? 0 : IT.sum(Object.values(c.users || {})); });
     S.comps.forEach(function (c) {
       if (c.dead) return;
       if (!c.alive) { if (y >= c.start) { c.alive = true; IT.news(S, c.name + ' wordt opgericht' + (c.focus === 'open' ? ' met een open-source missie.' : '.'), 'info'); } else return; }
@@ -3501,15 +3531,20 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
       var api = (c.apiRev || 0) * 30;
       var gpuRev = 0;
       if (c.sectors.indexOf('gpu') >= 0) { var mine = S.chips.share || 0; gpuRev = IT.gpuMarketSize(S) * 30 * (1 - mine) * (c.id === 'verdant' ? 0.78 : 0.22); }
-      var foundryRev = c.sectors.indexOf('foundry') >= 0 ? c.cap * D.nodes[0].wafer * 2 * Math.pow(1.1, y - 2012) * (c.id === 'terrafab' ? 1 : 0.5) / 12 : 0;
+      var foundryRev = c.sectors.indexOf('foundry') >= 0 ? c.cap * D.nodes[0].wafer * 2 * IT.grow(S, 1.1, 2012, 20) * (c.id === 'terrafab' ? 1 : 0.5) / 12 : 0;
       var cloudRev = c.sectors.indexOf('cloud') >= 0 ? IT.cloudDemand(S) * 30 * 0.3 / Math.max(0.5, c.cloudPrice) : 0;
-      var coreProfit = (c.otherRev || 0) * 30 * Math.pow(1.06, y - 2012) * (S.world.econ || 1) * 0.18;
-      var infer = c.model ? tokens / 1e6 * c.model.econ.costPerM : 0;
+      var coreProfit = (c.otherRev || 0) * 30 * IT.grow(S, 1.06, 2012, 25) * (S.world.econ || 1) * 0.18;
+      // competitors route most traffic to their smaller model, like a player with a router would
+      var infer = c.model ? tokens / 1e6 * (0.35 * c.model.econ.costPerM + 0.65 * (c.cheapModel ? c.cheapModel.econ.costPerM : c.model.econ.costPerM)) : 0;
       var staffCost = c.staff * 11000 * Math.pow(1.03, y - 2012);
       var fleetOpex = c.fleet / flopsPerEur * 0.02;
       var income = subs + api + gpuRev + foundryRev + cloudRev;
       var costs = infer + staffCost + fleetOpex + (gpuRev + foundryRev) * 0.6 + cloudRev * 0.55;
       c.rev = income; c.profit = income - costs + coreProfit; c.cash += c.profit;
+      c.dbg = { subs: subs, api: api, infer: infer, staff: staffCost, fleet: fleetOpex, core: coreProfit, budget: 0 };
+      // shareholders demand profitability: sustained losses force price rises and tighter limits
+      c.lossStreak = c.profit < 0 ? (c.lossStreak || 0) + 1 : 0;
+      if (c.lossStreak >= 3 && c.tiers && c.cash < Math.max(1, -c.profit) * 18) { c.priceMod = Math.min(2.5, (c.priceMod || 1) * 1.12); c.limMod = Math.max(0.3, (c.limMod || 1) * 0.85); c.tiers = IT.compTiers(S, c); S._coCache = null; c.lossStreak = 0; if (IT.chance(S, 0.5)) IT.news(S, c.name + ' verhoogt prijzen en verlaagt limieten om verliezen te beperken.', 'info'); }
       // fundraising for AI labs when cash is short and hype is high
       var burn = Math.max(1, -c.profit);
       if (!c.bigtech && c.owner !== 'player' && c.sectors.indexOf('ai') >= 0 && c.cash < burn * 8 && IT.chance(S, 0.1 + S.world.hype * 0.5)) {
@@ -3523,7 +3558,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
       var budget = c.sectors.indexOf('ai') < 0 || c.cash <= 0 ? 0 : c.bigtech ? Math.min(c.cash * 0.25, coreProfit * c.aiBudget * g * 2.5 + aiProfit * 0.6) : Math.max(0, c.cash) * 0.15 * Math.min(1, g * 4);
       if (budget > 0) { c.cash -= budget; c.fleet += budget * flopsPerEur; c.aiSpend = budget; S.world.dcDemand = (S.world.dcDemand || 0) + budget; }
       c.fleet *= 0.985; // ageing hardware retires
-      c.staff = Math.max(5, Math.round(IT.lerp(c.staff, 5 + (income * 0.25 + (c.aiSpend || 0) * 0.35) / 11000, 0.08)));
+      c.staff = Math.max(5, Math.round(IT.lerp(c.staff, Math.min(250000, 5 + (income * 0.12 + (c.aiSpend || 0) * 0.15) / (11000 * Math.pow(1.03, y - 2012))), 0.08)));
       // train & release
       if (c.sectors.indexOf('ai') >= 0) {
         if (!c.training && S.day >= c.nextTrain && c.cash > 0) {
@@ -3538,26 +3573,34 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
             if (!c.cheapModel || IT.chance(S, 0.5)) c.cheapModel = Object.assign({}, m, { id: m.id + 'm', name: m.name + '-mini', active: m.active / 8, params: m.params / 8, skills: (function () { var s = {}; for (var k in m.skills) s[k] = m.skills[k] - 0.12; return s; })() });
             c.cheapModel.econ = IT.modelEcon(S, c.cheapModel);
             c.model = m; c.training = null; c.nextTrain = S.day + Math.round(120 / c.aggr);
-            c.tiers = IT.compTiers(S, c);
+            c.tiers = IT.compTiers(S, c); S._coCache = null;
             c.apiPrice = +(m.econ.costPerM * (2.2 + 1.5 * c.price) * (c.priceMod || 1)).toFixed(4);
             var score = IT.modelOverall(S, m);
             IT.news(S, c.name + ' lanceert ' + m.name + ' (' + IT.fmtParams(m.params) + ', score ' + score.toFixed(1) + ')' + (c.open > 0.6 ? ' als open source' : '') + '.', 'info');
             if (c.open > 0.6) S.world.openFrontier = Math.max(S.world.openFrontier || -1, IT.perceived(S, m));
           }
         }
-        if (c.model && !c.tiers) c.tiers = IT.compTiers(S, c);
+        if (c.model && !c.tiers) c.tiers = IT.compTiers(S, c); S._coCache = null;
         // reaction to the player: price cuts, limit raises, faster training
         if (c.model && playerU > 1000) {
+          // react to losing market share (not just absolute users): the market keeps growing
           var tot = IT.sum(Object.values(c.users));
-          c.prevUsers = c.prevUsers || tot;
-          var losing = tot < c.prevUsers * 0.97;
+          var share = tot / Math.max(1, allUsers);
+          c.prevShare = c.prevShare || share;
+          var playerGain = (S.platform.stats ? S.platform.stats.users : 0) / Math.max(1, allUsers);
+          // a visibly better/cheaper player offer in the consumer market also triggers a response
+          var segC = D.segments.find(function (x) { return x.id === 'consumer'; });
+          var bestP = -99; (S.platform.tiers || []).forEach(function (t) { if (t.price > 0 && t.active && t.resolved.length) { var o = IT.playerOffer(S, t, segC); if (o) bestP = Math.max(bestP, IT.offerU(S, o, segC)); } });
+          var mine = IT.compOffers(S, segC).filter(function (x) { return x.comp === c && x.ct.price > 0; }).map(function (x) { return IT.offerU(S, x.o, segC); });
+          var outclassed = mine.length && bestP > Math.max.apply(null, mine) + 0.3 && (S.platform.stats ? S.platform.stats.users : 0) > 20000;
+          var losing = (share < c.prevShare * 0.97 && playerGain > 0.002) || outclassed;
+          c.prevShare = share;
           if (losing && IT.chance(S, c.aggr * 0.5)) {
             var r = IT.rnd(S);
-            if (r < 0.4) { c.priceMod = Math.max(0.5, (c.priceMod || 1) * 0.85); c.tiers = IT.compTiers(S, c); IT.news(S, c.name + ' verlaagt prijzen: Plus nu ' + IT.eur(c.tiers[1].price) + '/mnd.', 'warn'); }
-            else if (r < 0.7) { c.limMod = Math.min(4, (c.limMod || 1) * 1.4); c.tiers = IT.compTiers(S, c); IT.news(S, c.name + ' verhoogt gebruikslimieten om klanten terug te winnen.', 'warn'); }
+            if (r < 0.4) { c.priceMod = Math.max(0.5, (c.priceMod || 1) * 0.85); c.tiers = IT.compTiers(S, c); S._coCache = null; IT.news(S, c.name + ' verlaagt prijzen: Plus nu ' + IT.eur(c.tiers[1].price) + '/mnd.', 'warn'); }
+            else if (r < 0.7) { c.limMod = Math.min(4, (c.limMod || 1) * 1.4); c.tiers = IT.compTiers(S, c); S._coCache = null; IT.news(S, c.name + ' verhoogt gebruikslimieten om klanten terug te winnen.', 'warn'); }
             else { c.nextTrain = Math.min(c.nextTrain, S.day + 20); c.cash -= c.cash * 0.05; c.fleet *= 1.08; IT.news(S, c.name + ' versnelt de ontwikkeling van een nieuw model.', 'warn'); }
-          } else if (!losing && (c.priceMod || 1) < c.price && IT.chance(S, 0.08)) { c.priceMod = Math.min(1, (c.priceMod || 1) * 1.1); c.tiers = IT.compTiers(S, c); }
-          c.prevUsers = tot;
+          } else if (!losing && (c.priceMod || 1) < c.price && IT.chance(S, 0.08)) { c.priceMod = Math.min(1, (c.priceMod || 1) * 1.1); c.tiers = IT.compTiers(S, c); S._coCache = null; }
         }
       }
       if (c.sectors.indexOf('cloud') >= 0) { var myShare = S.cloud.share || 0; c.cloudPrice = IT.clamp((c.cloudPrice || 1) * (myShare > 0.1 ? 0.98 : 1.005), 0.6, 1.3); }
@@ -3570,7 +3613,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
       if (c.owner === 'player' && c.profit > 0) { var div = Math.min(c.cash, c.profit * 0.8); c.cash -= div; IT.earn(S, 'subsidiaries', div); }
       // bankruptcy
       if (c.cash < -Math.max(1e6, c.val * 0.15)) {
-        c.dead = true; IT.news(S, c.name + ' gaat failliet. Personeel komt op de arbeidsmarkt.', 'bad');
+        c.dead = true; c.users = {}; S._coCache = null; IT.news(S, c.name + ' gaat failliet. Personeel komt op de arbeidsmarkt.', 'bad');
         for (var i = 0; i < 4; i++) S.candidates.push(IT.genCandidate(S, IT.pick(S, ['res', 'ml', 'sw', 'hw']), i === 0));
         if (c.owner === 'player') IT.news(S, 'Je dochterbedrijf ' + c.name + ' is failliet.', 'bad');
       }
@@ -3581,12 +3624,12 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
     if (IT.chance(S, 0.03)) {
       var buyer = IT.maxBy(alive.filter(function (c) { return c.bigtech; }), function (c) { return c.cash; });
       var target = alive.filter(function (c) { return !c.bigtech && c.val < (buyer ? buyer.cash * 0.05 : 0) && c.sectors.indexOf('ai') >= 0; })[0];
-      if (buyer && target) { buyer.cash -= target.val * 1.3; buyer.techLevel = Math.max(buyer.techLevel, target.techLevel); buyer.fleet += target.fleet; target.dead = true; target.acquiredBy = buyer.id; IT.news(S, buyer.name + ' neemt ' + target.name + ' over voor ' + IT.eur(target.val * 1.3) + '.', 'warn'); }
+      if (buyer && target) { buyer.cash -= target.val * 1.3; buyer.techLevel = Math.max(buyer.techLevel, target.techLevel); buyer.fleet += target.fleet; target.dead = true; target.users = {}; S._coCache = null; target.acquiredBy = buyer.id; IT.news(S, buyer.name + ' neemt ' + target.name + ' over voor ' + IT.eur(target.val * 1.3) + '.', 'warn'); }
     }
     // a new challenger appears occasionally in the sandbox era
     if (y > 2027 && IT.chance(S, 0.02) && S.comps.filter(function (c) { return !c.dead; }).length < 16) {
       var nm = IT.pick(S, ['Helix', 'Nova', 'Prism', 'Vector', 'Orbit', 'Cascade']) + ' ' + IT.pick(S, ['Intelligence', 'Labs', 'Systems', 'AI']);
-      var nc = { id: 'n' + S.day, name: nm, sectors: ['ai', 'api'], cash: 2e9 * S.diff.compStr, aiBudget: 0.9, aggr: 0.8, price: 0.8, open: IT.rnd(S), focus: IT.pick(S, ['frontier', 'efficient', 'open']), start: y, strength: 1.1 * S.diff.compStr, fleet: 1e18, techLevel: Math.max.apply(null, alive.map(function (c) { return c.techLevel; })) - 0.5, users: {}, rev: 0, val: 6e9, staff: 300, rep: 50, fail: 0, alive: true, model: null, oldModels: [], tiers: null, version: 0, nextTrain: S.day + 60, cloudPrice: 1, apiPrice: 0, tech: {}, hist: [] };
+      var nc = { id: 'n' + S.day, name: nm, sectors: ['ai', 'api'], cash: 2e9 * S.diff.compStr, aiBudget: 0.9, aggr: 0.8, price: 0.8, open: IT.rnd(S), focus: IT.pick(S, ['frontier', 'efficient', 'open']), start: y, strength: 1.1 * S.diff.compStr, fleet: 1e18, techLevel: (alive.length ? Math.max.apply(null, alive.map(function (c) { return c.techLevel; })) : y - 2012) - 0.5, users: {}, rev: 0, val: 6e9, staff: 300, rep: 50, fail: 0, alive: true, model: null, oldModels: [], tiers: null, version: 0, nextTrain: S.day + 60, cloudPrice: 1, apiPrice: 0, tech: {}, hist: [] };
       S.comps.push(nc); IT.news(S, 'Nieuwe uitdager: ' + nm + ' start met ' + IT.eur(nc.cash) + ' kapitaal.', 'warn');
     }
   };
@@ -3652,7 +3695,7 @@ D.speedLabels = ['❚❚', '1×', '2×', '5×', '10×', '25×', '100×'];
       start: function (S) { S.world.crash = 0.25; S.world.marketMood = -1; if (S.fin.public) S.fin.price *= 0.7; S.comps.forEach(function (c) { c.val *= 0.75; }); setTimeoutSafe(S, 'marketMood', 0, 120); },
       choices: [{ l: 'Aandelen inkopen', f: function (S) { if (!S.fin.public) return 'Niet beursgenoteerd.'; var r = IT.buyback(S, S.cash * 0.1); return r.ok ? r.n + ' aandelen ingekocht.' : r.msg; } }, { l: 'Niets doen', f: function () { return 'Je wacht af.'; } }] },
     { id: 'pricewar', w: function (S) { return S.platform.founded && S.platform.stats && S.platform.stats.paid > 5000 ? 0.8 : 0; }, title: 'Prijsoorlog', text: 'Meerdere concurrenten verlagen hun abonnementsprijzen fors.',
-      start: function (S) { S.comps.forEach(function (c) { if (c.tiers && IT.chance(S, 0.6)) { c.priceMod = (c.priceMod || 1) * 0.7; c.tiers = IT.compTiers(S, c); } }); },
+      start: function (S) { S.comps.forEach(function (c) { if (c.tiers && IT.chance(S, 0.6)) { c.priceMod = (c.priceMod || 1) * 0.7; c.tiers = IT.compTiers(S, c); S._coCache = null; } }); },
       choices: [{ l: 'Prijzen matchen (−25%)', f: function (S) { S.platform.tiers.forEach(function (t) { t.price = Math.round(t.price * 0.75 * 100) / 100; }); return 'Je prijzen zijn verlaagd.'; } }, { l: 'Differentiëren op kwaliteit', f: function () { return 'Je houdt je prijzen.'; } }] },
     { id: 'poach', w: function (S) { return S.staff.some(function (e) { return e.count === 1 && e.skill > 65; }) ? 0.8 : 0; }, title: 'Headhunter', text: 'Een concurrent probeert je beste medewerker weg te kopen.',
       start: function (S) { var e = IT.maxBy(S.staff.filter(function (x) { return x.count === 1; }), function (x) { return x.skill; }); S.flags.poachTarget = e && e.id; },
@@ -4595,7 +4638,7 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
     return html`<div>
       <${Sec} title=${'Abonnementen (' + p.tiers.length + ')'} right=${html`<${Btn} small kind="pri" onClick=${function () { var t = IT.newTier(S, 'Nieuw', 10); p.tiers.push(t); IT.resolveAll(S, true); st[1](t.id); UI.refresh(); }}>+ Nieuw</${Btn}>`}>
         ${p.tiers.map(function (t) {
-          var b = bt[t.id] || {}, loss = (b.margin || 0) < 0 && b.users > 10;
+          var b = bt[t.id] || {}, loss = t.price > 0 && (b.margin || 0) < 0 && b.users > 10;
           var ms = t.resolved.map(function (id) { return modelLabel(S.models.find(function (m) { return m.id === id; })); }).join(', ');
           return html`<div class=${cls('card', loss && 'loss')} key=${t.id}>
             <div class="row between"><b>${t.name} — ${t.price ? E(t.price, 2) + '/mnd' : 'Gratis'}${t.kind !== 'consumer' ? ' · ' + IT.tierKinds[t.kind] : ''}</b>
@@ -4791,7 +4834,7 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
   }
 
   UI.screens.product = { label: 'Product', tabs: [['platform', 'Platform'], ['tiers', 'Abonnementen'], ['router', 'Router'], ['api', 'API'], ['cap', 'Capaciteit']], views: { platform: Platform, tiers: Tiers, router: Router, api: Api, cap: Capacity },
-    badge: function (S) { var bt = S.platform.stats && S.platform.stats.byTier; return { tiers: bt ? S.platform.tiers.filter(function (t) { return bt[t.id] && bt[t.id].margin < 0 && bt[t.id].users > 10; }).length || 0 : 0, cap: (S.platform.util || 0) > 1 ? '!' : 0 }; } };
+    badge: function (S) { var bt = S.platform.stats && S.platform.stats.byTier; return { tiers: bt ? S.platform.tiers.filter(function (t) { return t.price > 0 && bt[t.id] && bt[t.id].margin < 0 && bt[t.id].users > 10; }).length || 0 : 0, cap: (S.platform.util || 0) > 1 ? '!' : 0 }; } };
 })();
 
 /* UI: Infra section — hardware market & builder, systems, buildings/datacenters/energy, cloud, chips, fabs */
@@ -5135,7 +5178,7 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
   function Contracts() {
     var S = UI.S, st = useState(null), sel = useState([]);
     var c = S.contracts;
-    var desc = function (o) { return o.kind === 'model' || o.kind === 'enterprise' ? (D.benchCats.find(function (b) { return b.id === o.cat; }) || {}).name + ' ≥ ' + o.req : o.kind === 'data' ? D.domainNames[o.dom] + ' ≥ ' + IT.fmtTok(o.tokens) + ', kwaliteit ≥ ' + P(o.q) : o.kind === 'compute' ? o.tflops + ' TFLOPS FP32, ' + o.days + ' dagen' : o.kind === 'optimize' ? 'Algemeen ≥ ' + o.req + ', ≤ €' + o.maxCost + '/M' : o.days + ' dagen werk door de oprichter'; };
+    var desc = function (o) { return o.kind === 'model' || o.kind === 'enterprise' ? (D.benchCats.find(function (b) { return b.id === o.cat; }) || {}).name + ' ≥ ' + o.req + ' (' + IT.benchGenName(o.gen || 0) + ')' : o.kind === 'data' ? D.domainNames[o.dom] + ' ≥ ' + IT.fmtTok(o.tokens) + ', kwaliteit ≥ ' + P(o.q) : o.kind === 'compute' ? o.tflops + ' TFLOPS FP32, ' + o.days + ' dagen' : o.kind === 'optimize' ? 'Algemeen ≥ ' + o.req + ', ≤ €' + o.maxCost + '/M' : o.days + ' dagen werk door de oprichter'; };
     return html`<div>
       <${Sec} title=${'Lopend (' + c.active.length + ')'}>
         ${c.active.map(function (o) { return html`<div class="card"><div class="row between"><b>${o.name}</b><span>${o.monthly ? E(o.monthly) + '/mnd' : E(o.pay)}</span></div><div class="muted small">${o.client} · ${desc(o)} · ${o.running ? 'loopt tot ' + IT.fmtDate(o.end) : o.kind === 'consult' ? o.left + ' dagen resterend' : 'deadline ' + IT.fmtDate(o.due) + ' (boete ' + E(o.pen) + ')'}</div>
@@ -5151,7 +5194,7 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
       ${st[0] && html`<${Modal} title=${'Opleveren: ' + st[0].name} onClose=${function () { st[1](null); }} footer=${html`<${Btn} kind="pri" onClick=${function () { var r = act(function () { return IT.deliverContract(S, st[0], sel[0]); }); if (r && r.ok) st[1](null); }}>Opleveren</${Btn}>`}>
         <p>${desc(st[0])}</p>
         ${(function () { var el = IT.contractEligible(S, st[0]); if (!el.length) return html`<div class="alert warn">Nog niets dat voldoet. ${st[0].kind === 'model' ? 'Train of verbeter een model.' : st[0].kind === 'data' ? 'Koop/verzamel en schoon een passende dataset op.' : 'Zorg voor vrije systemen.'}</div>`;
-          return html`<div class="pick">${el.map(function (x) { var on = sel[0].indexOf(x.id) >= 0; var lbl = x.skills ? modelLabel(x) + ' — ' + fmtScore(IT.scoreFor(S, x.skills[st[0].cat || 'general'], st[0].cat || 'general', null, x.contam)) : x.tokens ? x.name : x.name + ' (' + N(IT.sysFlops(S, x, 'fp32') / 1e12) + ' TF)'; return html`<label class=${cls('pk', on && 'on')}><input type=${st[0].kind === 'compute' ? 'checkbox' : 'radio'} name="del" checked=${on} onChange=${function () { sel[1](st[0].kind === 'compute' ? (on ? sel[0].filter(function (y) { return y !== x.id; }) : sel[0].concat([x.id])) : [x.id]); }} /><span><b>${lbl}</b></span></label>`; })}</div>`; })()}
+          return html`<div class="pick">${el.map(function (x) { var on = sel[0].indexOf(x.id) >= 0; var lbl = x.skills ? modelLabel(x) + ' — ' + fmtScore(IT.scoreFor(S, x.skills[st[0].cat || 'general'], st[0].cat || 'general', st[0].gen || 0)) : x.tokens ? x.name : x.name + ' (' + N(IT.sysFlops(S, x, 'fp32') / 1e12) + ' TF)'; return html`<label class=${cls('pk', on && 'on')}><input type=${st[0].kind === 'compute' ? 'checkbox' : 'radio'} name="del" checked=${on} onChange=${function () { sel[1](st[0].kind === 'compute' ? (on ? sel[0].filter(function (y) { return y !== x.id; }) : sel[0].concat([x.id])) : [x.id]); }} /><span><b>${lbl}</b></span></label>`; })}</div>`; })()}
       </${Modal}>`}
     </div>`;
   }
@@ -5346,7 +5389,7 @@ function modelLabel(m) { return m ? m.name + ' v' + m.version : '—'; }
     if (S.events.pending.length) a.push(['warn', S.events.pending.length + ' gebeurtenis(sen) wachten op een beslissing.', ['company', 'world']]);
     if ((p.util || 0) > 1) a.push(['bad', 'Servers overbelast (' + P(p.util) + '): verzoeken falen.', ['product', 'cap']]);
     var bt = p.stats && p.stats.byTier;
-    if (bt) p.tiers.forEach(function (t) { if (bt[t.id] && bt[t.id].margin < 0 && bt[t.id].users > 10) a.push(['warn', 'Abonnement ' + t.name + ' is verliesgevend (' + E(bt[t.id].margin) + '/dag).', ['product', 'tiers']]); });
+    if (bt) p.tiers.forEach(function (t) { if (t.price > 0 && bt[t.id] && bt[t.id].margin < 0 && bt[t.id].users > 10) a.push(['warn', 'Abonnement ' + t.name + ' is verliesgevend (' + E(bt[t.id].margin) + '/dag).', ['product', 'tiers']]); });
     p.tiers.forEach(function (t) { if (t.active && !t.resolved.length) a.push(['warn', 'Abonnement ' + t.name + ' heeft geen model.', ['product', 'tiers']]); });
     S.jobs.forEach(function (j) { if (j.status === 'failed_ckpt') a.push(['bad', 'Training ' + IT.jobLabel(S, j) + ' is gedivergeerd.', ['ai', 'jobs']]); });
     var broken = S.systems.filter(function (s) { return s.broken; }).length; if (broken) a.push(['warn', broken + ' systeem/systemen defect.', ['infra', 'systems']]);

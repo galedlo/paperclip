@@ -30,7 +30,7 @@
     if (S.events.pending.length) a.push(['warn', S.events.pending.length + ' gebeurtenis(sen) wachten op een beslissing.', ['company', 'world']]);
     if ((p.util || 0) > 1) a.push(['bad', 'Servers overbelast (' + P(p.util) + '): verzoeken falen.', ['product', 'cap']]);
     var bt = p.stats && p.stats.byTier;
-    if (bt) p.tiers.forEach(function (t) { if (bt[t.id] && bt[t.id].margin < 0 && bt[t.id].users > 10) a.push(['warn', 'Abonnement ' + t.name + ' is verliesgevend (' + E(bt[t.id].margin) + '/dag).', ['product', 'tiers']]); });
+    if (bt) p.tiers.forEach(function (t) { if (t.price > 0 && bt[t.id] && bt[t.id].margin < 0 && bt[t.id].users > 10) a.push(['warn', 'Abonnement ' + t.name + ' is verliesgevend (' + E(bt[t.id].margin) + '/dag).', ['product', 'tiers']]); });
     p.tiers.forEach(function (t) { if (t.active && !t.resolved.length) a.push(['warn', 'Abonnement ' + t.name + ' heeft geen model.', ['product', 'tiers']]); });
     S.jobs.forEach(function (j) { if (j.status === 'failed_ckpt') a.push(['bad', 'Training ' + IT.jobLabel(S, j) + ' is gedivergeerd.', ['ai', 'jobs']]); });
     var broken = S.systems.filter(function (s) { return s.broken; }).length; if (broken) a.push(['warn', broken + ' systeem/systemen defect.', ['infra', 'systems']]);

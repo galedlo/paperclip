@@ -137,7 +137,8 @@
       var good = Math.floor(n * Math.pow(ev.yield, pr.spec.chiplets) * shortage), salv = Math.floor(n * ev.salvage * shortage);
       pr.stock += good; pr.salvage += salv; pr.made += good + salv;
       IT.news(S, 'Productie ' + pr.name + ': ' + good + ' chips (top-bin) + ' + salv + ' salvage-bin uit ' + o.wafers + ' wafers.', 'good');
-      if (pr.stock + pr.salvage > IT.warehouseCap(S)) { var lost = pr.stock + pr.salvage - IT.warehouseCap(S); pr.stock = Math.max(0, pr.stock - lost); IT.news(S, 'Magazijn vol: ' + lost + ' chips moesten worden afgeschreven.', 'bad'); }
+      var allUnits = IT.sum(S.chips.products, function (x) { return x.stock + x.salvage; });
+      if (allUnits > IT.warehouseCap(S)) { var lost = allUnits - IT.warehouseCap(S); var ls = Math.min(pr.salvage, lost); pr.salvage -= ls; pr.stock = Math.max(0, pr.stock - (lost - ls)); IT.spend(S, 'writeoff', lost * pr.ev.unit * 0.3); IT.news(S, 'Magazijn vol: ' + lost + ' chips afgeschreven. Huur een logistiek centrum.', 'bad'); }
     });
     IT.tickGpuSales(S);
   };
@@ -175,7 +176,7 @@
   IT.warehouseCap = function (S) { return 5000 + S.buildings.filter(function (b) { return b.type === 'warehouse'; }).length * 200000; };
   IT.inventoryValue = function (S) { return IT.sum(S.chips.products, function (p) { return (p.stock + p.salvage * 0.7) * p.ev.unit; }); };
   // GPU market: player chips compete with vendor GPUs on perf/€, perf/W and ecosystem
-  IT.gpuMarketSize = function (S) { var y = IT.yearFrac(S.day); return (3e7 * Math.pow(1.12, y - 2012) + 2.2e8 * Math.pow(S.world.adopt.dev || 0, 1.5)) * (0.6 + S.world.hype * 0.8) * (S.world.econ || 1); };
+  IT.gpuMarketSize = function (S) { var y = IT.yearFrac(S.day); return (3e7 * IT.grow(S, 1.12, 2012, 25) + 2.2e8 * Math.pow(S.world.adopt.dev || 0, 1.5) * IT.grow(S, 1.1, 2025, 10)) * (0.6 + S.world.hype * 0.8) * (S.world.econ || 1); };
   IT.tickGpuSales = function (S) {
     var avail = IT.allGpus(S).filter(function (g) { return IT.gpuAvailable(S, g) && !g.own && S.day - IT.releaseDay(g) < 365 * 3; });
     var U = function (perf, price, w, eco) { return 2.2 * Math.log(perf / price * 1000) + 0.6 * Math.log(perf / w) + eco; };
@@ -302,7 +303,7 @@
   };
 
   // ---------- cloud ----------
-  IT.cloudDemand = function (S) { var y = IT.yearFrac(S.day); return (4e4 * Math.pow(1.35, y - 2012) + 3e7 * Math.pow(S.world.adopt.dev || 0, 1.3)) * (0.6 + S.world.hype * 0.7) * (S.world.econ || 1); }; // € per day worldwide GPU rental demand
+  IT.cloudDemand = function (S) { var y = IT.yearFrac(S.day); return (4e4 * IT.grow(S, 1.35, 2012, 16) + 3e7 * Math.pow(S.world.adopt.dev || 0, 1.3) * IT.grow(S, 1.15, 2025, 10)) * (0.6 + S.world.hype * 0.7) * (S.world.econ || 1); }; // € per day worldwide GPU rental demand
   IT.tickCloud = function (S) {
     var c = S.cloud;
     var rented = S.systems.filter(function (s) { return s.assign === 'rent' && IT.sysUsable(S, s); });

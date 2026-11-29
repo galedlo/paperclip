@@ -21,8 +21,11 @@
     eff *= (tl > 8 ? 1.035 : 1) * (tl > 9 ? 1.02 : 1) * (tl > 11 ? 1.18 : 1) * (tl > 13 ? 1.1 : 1) * Math.pow(1.015, Math.max(0, tl - 14)) * (c.effBonus && tl > 9 ? 1.12 : 1);
     var ratio = c.focus === 'efficient' ? 60 : 20;
     var N = Math.sqrt(C / (6 * ratio)), Dt = N * ratio;
-    var dataCap = 4e10 * Math.pow(10, 0.26 * Math.min(tl, y - 2012 + 1));
+    var dataCap = Math.min(4e10 * Math.pow(10, 0.26 * Math.min(tl, y - 2012 + 1)), 1.5e14 * IT.grow(S, 1.08, 2030, 20));
     if (Dt > dataCap) { Dt = dataCap; N = C / (6 * Dt); }
+    // serving economics cap model size; extra compute goes into more (synthetic) tokens instead
+    var Nmax = 4e12 * IT.grow(S, 1.08, 2026, 25);
+    if (N > Nmax) { N = Nmax; Dt = Math.min(C / (6 * N), dataCap * 3); }
     var dq = 0.55 + Math.min(0.35, tl * 0.025);
     var dEff = Dt * (0.35 + 0.8 * dq) * 0.95;
     var fam = function (e) { var L = E0 + 406.4 / Math.pow(Math.max(10, N * e), 0.34) + 410.7 / Math.pow(Math.max(1e3, dEff), 0.28); return Math.log10(1 / (L - E0)); };
@@ -46,7 +49,7 @@
   IT.compMfu = function (c) { return c.techLevel < 4.5 ? 0.12 : c.techLevel < 8 ? 0.3 : 0.4; };
   IT.compTiers = function (S, c) {
     var tl = c.techLevel, y = IT.yearFrac(S.day);
-    var p = c.price * (c.priceMod || 1), t = [];
+    var p = c.price * (c.priceMod || 1) * IT.infl(S), t = [];
     var feats = ['chat']; if (tl > 10) feats.push('files', 'vision'); if (tl > 11) feats.push('voice', 'imagegen', 'memory', 'tools'); if (tl > 12) feats.push('reasoning', 'research', 'codeagent', 'projects', 'collab', 'privacy'); if (tl > 13) feats.push('agents', 'computer');
     t.push({ name: 'Free', price: 0, lim: 25000 * (c.limMod || 1), levels: ['standard'], feats: feats.slice(0, 4), kind: 'consumer', cheap: true, ads: c.focus === 'consumer' });
     t.push({ name: 'Plus', price: Math.round(20 * p * (c.id === 'deepriver' ? 0.5 : 1)), lim: 400000 * (c.limMod || 1), levels: c.model && c.model.reason ? ['standard', 'medium', 'high'] : ['standard'], feats: feats, kind: 'consumer', priority: 1 });
@@ -63,6 +66,7 @@
     var bestDc = IT.maxBy(IT.allGpus(S).filter(function (g) { return IT.gpuAvailable(S, g) && !g.own && (g.cls === 'datacenter' || y < 2014); }), function (g) { return IT.flopsAt(g, 'fp16') / IT.gpuPrice(S, g); }) || D.gpus[1];
     var flopsPerEur = IT.flopsAt(bestDc, 'fp16') * 1e12 / (IT.gpuPrice(S, bestDc) * 1.6);
     var playerU = S.platform.stats ? S.platform.stats.paid : 0;
+    var allUsers = (S.platform.stats ? S.platform.stats.users : 0) + IT.sum(S.comps, function (c) { return c.dead ? 0 : IT.sum(Object.values(c.users || {})); });
     S.comps.forEach(function (c) {
       if (c.dead) return;
       if (!c.alive) { if (y >= c.start) { c.alive = true; IT.news(S, c.name + ' wordt opgericht' + (c.focus === 'open' ? ' met een open-source missie.' : '.'), 'info'); } else return; }
@@ -75,15 +79,20 @@
       var api = (c.apiRev || 0) * 30;
       var gpuRev = 0;
       if (c.sectors.indexOf('gpu') >= 0) { var mine = S.chips.share || 0; gpuRev = IT.gpuMarketSize(S) * 30 * (1 - mine) * (c.id === 'verdant' ? 0.78 : 0.22); }
-      var foundryRev = c.sectors.indexOf('foundry') >= 0 ? c.cap * D.nodes[0].wafer * 2 * Math.pow(1.1, y - 2012) * (c.id === 'terrafab' ? 1 : 0.5) / 12 : 0;
+      var foundryRev = c.sectors.indexOf('foundry') >= 0 ? c.cap * D.nodes[0].wafer * 2 * IT.grow(S, 1.1, 2012, 20) * (c.id === 'terrafab' ? 1 : 0.5) / 12 : 0;
       var cloudRev = c.sectors.indexOf('cloud') >= 0 ? IT.cloudDemand(S) * 30 * 0.3 / Math.max(0.5, c.cloudPrice) : 0;
-      var coreProfit = (c.otherRev || 0) * 30 * Math.pow(1.06, y - 2012) * (S.world.econ || 1) * 0.18;
-      var infer = c.model ? tokens / 1e6 * c.model.econ.costPerM : 0;
+      var coreProfit = (c.otherRev || 0) * 30 * IT.grow(S, 1.06, 2012, 25) * (S.world.econ || 1) * 0.18;
+      // competitors route most traffic to their smaller model, like a player with a router would
+      var infer = c.model ? tokens / 1e6 * (0.35 * c.model.econ.costPerM + 0.65 * (c.cheapModel ? c.cheapModel.econ.costPerM : c.model.econ.costPerM)) : 0;
       var staffCost = c.staff * 11000 * Math.pow(1.03, y - 2012);
       var fleetOpex = c.fleet / flopsPerEur * 0.02;
       var income = subs + api + gpuRev + foundryRev + cloudRev;
       var costs = infer + staffCost + fleetOpex + (gpuRev + foundryRev) * 0.6 + cloudRev * 0.55;
       c.rev = income; c.profit = income - costs + coreProfit; c.cash += c.profit;
+      c.dbg = { subs: subs, api: api, infer: infer, staff: staffCost, fleet: fleetOpex, core: coreProfit, budget: 0 };
+      // shareholders demand profitability: sustained losses force price rises and tighter limits
+      c.lossStreak = c.profit < 0 ? (c.lossStreak || 0) + 1 : 0;
+      if (c.lossStreak >= 3 && c.tiers && c.cash < Math.max(1, -c.profit) * 18) { c.priceMod = Math.min(2.5, (c.priceMod || 1) * 1.12); c.limMod = Math.max(0.3, (c.limMod || 1) * 0.85); c.tiers = IT.compTiers(S, c); S._coCache = null; c.lossStreak = 0; if (IT.chance(S, 0.5)) IT.news(S, c.name + ' verhoogt prijzen en verlaagt limieten om verliezen te beperken.', 'info'); }
       // fundraising for AI labs when cash is short and hype is high
       var burn = Math.max(1, -c.profit);
       if (!c.bigtech && c.owner !== 'player' && c.sectors.indexOf('ai') >= 0 && c.cash < burn * 8 && IT.chance(S, 0.1 + S.world.hype * 0.5)) {
@@ -97,7 +106,7 @@
       var budget = c.sectors.indexOf('ai') < 0 || c.cash <= 0 ? 0 : c.bigtech ? Math.min(c.cash * 0.25, coreProfit * c.aiBudget * g * 2.5 + aiProfit * 0.6) : Math.max(0, c.cash) * 0.15 * Math.min(1, g * 4);
       if (budget > 0) { c.cash -= budget; c.fleet += budget * flopsPerEur; c.aiSpend = budget; S.world.dcDemand = (S.world.dcDemand || 0) + budget; }
       c.fleet *= 0.985; // ageing hardware retires
-      c.staff = Math.max(5, Math.round(IT.lerp(c.staff, 5 + (income * 0.25 + (c.aiSpend || 0) * 0.35) / 11000, 0.08)));
+      c.staff = Math.max(5, Math.round(IT.lerp(c.staff, Math.min(250000, 5 + (income * 0.12 + (c.aiSpend || 0) * 0.15) / (11000 * Math.pow(1.03, y - 2012))), 0.08)));
       // train & release
       if (c.sectors.indexOf('ai') >= 0) {
         if (!c.training && S.day >= c.nextTrain && c.cash > 0) {
@@ -112,26 +121,34 @@
             if (!c.cheapModel || IT.chance(S, 0.5)) c.cheapModel = Object.assign({}, m, { id: m.id + 'm', name: m.name + '-mini', active: m.active / 8, params: m.params / 8, skills: (function () { var s = {}; for (var k in m.skills) s[k] = m.skills[k] - 0.12; return s; })() });
             c.cheapModel.econ = IT.modelEcon(S, c.cheapModel);
             c.model = m; c.training = null; c.nextTrain = S.day + Math.round(120 / c.aggr);
-            c.tiers = IT.compTiers(S, c);
+            c.tiers = IT.compTiers(S, c); S._coCache = null;
             c.apiPrice = +(m.econ.costPerM * (2.2 + 1.5 * c.price) * (c.priceMod || 1)).toFixed(4);
             var score = IT.modelOverall(S, m);
             IT.news(S, c.name + ' lanceert ' + m.name + ' (' + IT.fmtParams(m.params) + ', score ' + score.toFixed(1) + ')' + (c.open > 0.6 ? ' als open source' : '') + '.', 'info');
             if (c.open > 0.6) S.world.openFrontier = Math.max(S.world.openFrontier || -1, IT.perceived(S, m));
           }
         }
-        if (c.model && !c.tiers) c.tiers = IT.compTiers(S, c);
+        if (c.model && !c.tiers) c.tiers = IT.compTiers(S, c); S._coCache = null;
         // reaction to the player: price cuts, limit raises, faster training
         if (c.model && playerU > 1000) {
+          // react to losing market share (not just absolute users): the market keeps growing
           var tot = IT.sum(Object.values(c.users));
-          c.prevUsers = c.prevUsers || tot;
-          var losing = tot < c.prevUsers * 0.97;
+          var share = tot / Math.max(1, allUsers);
+          c.prevShare = c.prevShare || share;
+          var playerGain = (S.platform.stats ? S.platform.stats.users : 0) / Math.max(1, allUsers);
+          // a visibly better/cheaper player offer in the consumer market also triggers a response
+          var segC = D.segments.find(function (x) { return x.id === 'consumer'; });
+          var bestP = -99; (S.platform.tiers || []).forEach(function (t) { if (t.price > 0 && t.active && t.resolved.length) { var o = IT.playerOffer(S, t, segC); if (o) bestP = Math.max(bestP, IT.offerU(S, o, segC)); } });
+          var mine = IT.compOffers(S, segC).filter(function (x) { return x.comp === c && x.ct.price > 0; }).map(function (x) { return IT.offerU(S, x.o, segC); });
+          var outclassed = mine.length && bestP > Math.max.apply(null, mine) + 0.3 && (S.platform.stats ? S.platform.stats.users : 0) > 20000;
+          var losing = (share < c.prevShare * 0.97 && playerGain > 0.002) || outclassed;
+          c.prevShare = share;
           if (losing && IT.chance(S, c.aggr * 0.5)) {
             var r = IT.rnd(S);
-            if (r < 0.4) { c.priceMod = Math.max(0.5, (c.priceMod || 1) * 0.85); c.tiers = IT.compTiers(S, c); IT.news(S, c.name + ' verlaagt prijzen: Plus nu ' + IT.eur(c.tiers[1].price) + '/mnd.', 'warn'); }
-            else if (r < 0.7) { c.limMod = Math.min(4, (c.limMod || 1) * 1.4); c.tiers = IT.compTiers(S, c); IT.news(S, c.name + ' verhoogt gebruikslimieten om klanten terug te winnen.', 'warn'); }
+            if (r < 0.4) { c.priceMod = Math.max(0.5, (c.priceMod || 1) * 0.85); c.tiers = IT.compTiers(S, c); S._coCache = null; IT.news(S, c.name + ' verlaagt prijzen: Plus nu ' + IT.eur(c.tiers[1].price) + '/mnd.', 'warn'); }
+            else if (r < 0.7) { c.limMod = Math.min(4, (c.limMod || 1) * 1.4); c.tiers = IT.compTiers(S, c); S._coCache = null; IT.news(S, c.name + ' verhoogt gebruikslimieten om klanten terug te winnen.', 'warn'); }
             else { c.nextTrain = Math.min(c.nextTrain, S.day + 20); c.cash -= c.cash * 0.05; c.fleet *= 1.08; IT.news(S, c.name + ' versnelt de ontwikkeling van een nieuw model.', 'warn'); }
-          } else if (!losing && (c.priceMod || 1) < c.price && IT.chance(S, 0.08)) { c.priceMod = Math.min(1, (c.priceMod || 1) * 1.1); c.tiers = IT.compTiers(S, c); }
-          c.prevUsers = tot;
+          } else if (!losing && (c.priceMod || 1) < c.price && IT.chance(S, 0.08)) { c.priceMod = Math.min(1, (c.priceMod || 1) * 1.1); c.tiers = IT.compTiers(S, c); S._coCache = null; }
         }
       }
       if (c.sectors.indexOf('cloud') >= 0) { var myShare = S.cloud.share || 0; c.cloudPrice = IT.clamp((c.cloudPrice || 1) * (myShare > 0.1 ? 0.98 : 1.005), 0.6, 1.3); }
@@ -144,7 +161,7 @@
       if (c.owner === 'player' && c.profit > 0) { var div = Math.min(c.cash, c.profit * 0.8); c.cash -= div; IT.earn(S, 'subsidiaries', div); }
       // bankruptcy
       if (c.cash < -Math.max(1e6, c.val * 0.15)) {
-        c.dead = true; IT.news(S, c.name + ' gaat failliet. Personeel komt op de arbeidsmarkt.', 'bad');
+        c.dead = true; c.users = {}; S._coCache = null; IT.news(S, c.name + ' gaat failliet. Personeel komt op de arbeidsmarkt.', 'bad');
         for (var i = 0; i < 4; i++) S.candidates.push(IT.genCandidate(S, IT.pick(S, ['res', 'ml', 'sw', 'hw']), i === 0));
         if (c.owner === 'player') IT.news(S, 'Je dochterbedrijf ' + c.name + ' is failliet.', 'bad');
       }
@@ -155,12 +172,12 @@
     if (IT.chance(S, 0.03)) {
       var buyer = IT.maxBy(alive.filter(function (c) { return c.bigtech; }), function (c) { return c.cash; });
       var target = alive.filter(function (c) { return !c.bigtech && c.val < (buyer ? buyer.cash * 0.05 : 0) && c.sectors.indexOf('ai') >= 0; })[0];
-      if (buyer && target) { buyer.cash -= target.val * 1.3; buyer.techLevel = Math.max(buyer.techLevel, target.techLevel); buyer.fleet += target.fleet; target.dead = true; target.acquiredBy = buyer.id; IT.news(S, buyer.name + ' neemt ' + target.name + ' over voor ' + IT.eur(target.val * 1.3) + '.', 'warn'); }
+      if (buyer && target) { buyer.cash -= target.val * 1.3; buyer.techLevel = Math.max(buyer.techLevel, target.techLevel); buyer.fleet += target.fleet; target.dead = true; target.users = {}; S._coCache = null; target.acquiredBy = buyer.id; IT.news(S, buyer.name + ' neemt ' + target.name + ' over voor ' + IT.eur(target.val * 1.3) + '.', 'warn'); }
     }
     // a new challenger appears occasionally in the sandbox era
     if (y > 2027 && IT.chance(S, 0.02) && S.comps.filter(function (c) { return !c.dead; }).length < 16) {
       var nm = IT.pick(S, ['Helix', 'Nova', 'Prism', 'Vector', 'Orbit', 'Cascade']) + ' ' + IT.pick(S, ['Intelligence', 'Labs', 'Systems', 'AI']);
-      var nc = { id: 'n' + S.day, name: nm, sectors: ['ai', 'api'], cash: 2e9 * S.diff.compStr, aiBudget: 0.9, aggr: 0.8, price: 0.8, open: IT.rnd(S), focus: IT.pick(S, ['frontier', 'efficient', 'open']), start: y, strength: 1.1 * S.diff.compStr, fleet: 1e18, techLevel: Math.max.apply(null, alive.map(function (c) { return c.techLevel; })) - 0.5, users: {}, rev: 0, val: 6e9, staff: 300, rep: 50, fail: 0, alive: true, model: null, oldModels: [], tiers: null, version: 0, nextTrain: S.day + 60, cloudPrice: 1, apiPrice: 0, tech: {}, hist: [] };
+      var nc = { id: 'n' + S.day, name: nm, sectors: ['ai', 'api'], cash: 2e9 * S.diff.compStr, aiBudget: 0.9, aggr: 0.8, price: 0.8, open: IT.rnd(S), focus: IT.pick(S, ['frontier', 'efficient', 'open']), start: y, strength: 1.1 * S.diff.compStr, fleet: 1e18, techLevel: (alive.length ? Math.max.apply(null, alive.map(function (c) { return c.techLevel; })) : y - 2012) - 0.5, users: {}, rev: 0, val: 6e9, staff: 300, rep: 50, fail: 0, alive: true, model: null, oldModels: [], tiers: null, version: 0, nextTrain: S.day + 60, cloudPrice: 1, apiPrice: 0, tech: {}, hist: [] };
       S.comps.push(nc); IT.news(S, 'Nieuwe uitdager: ' + nm + ' start met ' + IT.eur(nc.cash) + ' kapitaal.', 'warn');
     }
   };
@@ -226,7 +243,7 @@
       start: function (S) { S.world.crash = 0.25; S.world.marketMood = -1; if (S.fin.public) S.fin.price *= 0.7; S.comps.forEach(function (c) { c.val *= 0.75; }); setTimeoutSafe(S, 'marketMood', 0, 120); },
       choices: [{ l: 'Aandelen inkopen', f: function (S) { if (!S.fin.public) return 'Niet beursgenoteerd.'; var r = IT.buyback(S, S.cash * 0.1); return r.ok ? r.n + ' aandelen ingekocht.' : r.msg; } }, { l: 'Niets doen', f: function () { return 'Je wacht af.'; } }] },
     { id: 'pricewar', w: function (S) { return S.platform.founded && S.platform.stats && S.platform.stats.paid > 5000 ? 0.8 : 0; }, title: 'Prijsoorlog', text: 'Meerdere concurrenten verlagen hun abonnementsprijzen fors.',
-      start: function (S) { S.comps.forEach(function (c) { if (c.tiers && IT.chance(S, 0.6)) { c.priceMod = (c.priceMod || 1) * 0.7; c.tiers = IT.compTiers(S, c); } }); },
+      start: function (S) { S.comps.forEach(function (c) { if (c.tiers && IT.chance(S, 0.6)) { c.priceMod = (c.priceMod || 1) * 0.7; c.tiers = IT.compTiers(S, c); S._coCache = null; } }); },
       choices: [{ l: 'Prijzen matchen (−25%)', f: function (S) { S.platform.tiers.forEach(function (t) { t.price = Math.round(t.price * 0.75 * 100) / 100; }); return 'Je prijzen zijn verlaagd.'; } }, { l: 'Differentiëren op kwaliteit', f: function () { return 'Je houdt je prijzen.'; } }] },
     { id: 'poach', w: function (S) { return S.staff.some(function (e) { return e.count === 1 && e.skill > 65; }) ? 0.8 : 0; }, title: 'Headhunter', text: 'Een concurrent probeert je beste medewerker weg te kopen.',
       start: function (S) { var e = IT.maxBy(S.staff.filter(function (x) { return x.count === 1; }), function (x) { return x.skill; }); S.flags.poachTarget = e && e.id; },

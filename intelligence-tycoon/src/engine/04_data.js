@@ -46,7 +46,7 @@
     var def = IT.dataOps[op]; o = o || {};
     if (def.tech && !IT.has(S, def.tech)) return { ok: false, msg: def.name + ' vereist onderzoek.' };
     var ds = o.ds ? S.datasets.find(function (x) { return x.id === o.ds; }) : null;
-    if (op !== 'collect' && op !== 'synth' && !ds) return { ok: false, msg: 'Kies een dataset.' };
+    if (op !== 'collect' && op !== 'synth' && op !== 'annotate' && !ds) return { ok: false, msg: 'Kies een dataset.' };
     if (ds && ds.busy) return { ok: false, msg: 'Dataset wordt al verwerkt.' };
     var tokens, cost, days, label;
     var pw = IT.dataPower(S);

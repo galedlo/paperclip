@@ -64,7 +64,7 @@
     return html`<div>
       <${Sec} title=${'Abonnementen (' + p.tiers.length + ')'} right=${html`<${Btn} small kind="pri" onClick=${function () { var t = IT.newTier(S, 'Nieuw', 10); p.tiers.push(t); IT.resolveAll(S, true); st[1](t.id); UI.refresh(); }}>+ Nieuw</${Btn}>`}>
         ${p.tiers.map(function (t) {
-          var b = bt[t.id] || {}, loss = (b.margin || 0) < 0 && b.users > 10;
+          var b = bt[t.id] || {}, loss = t.price > 0 && (b.margin || 0) < 0 && b.users > 10;
           var ms = t.resolved.map(function (id) { return modelLabel(S.models.find(function (m) { return m.id === id; })); }).join(', ');
           return html`<div class=${cls('card', loss && 'loss')} key=${t.id}>
             <div class="row between"><b>${t.name} — ${t.price ? E(t.price, 2) + '/mnd' : 'Gratis'}${t.kind !== 'consumer' ? ' · ' + IT.tierKinds[t.kind] : ''}</b>
@@ -260,5 +260,5 @@
   }
 
   UI.screens.product = { label: 'Product', tabs: [['platform', 'Platform'], ['tiers', 'Abonnementen'], ['router', 'Router'], ['api', 'API'], ['cap', 'Capaciteit']], views: { platform: Platform, tiers: Tiers, router: Router, api: Api, cap: Capacity },
-    badge: function (S) { var bt = S.platform.stats && S.platform.stats.byTier; return { tiers: bt ? S.platform.tiers.filter(function (t) { return bt[t.id] && bt[t.id].margin < 0 && bt[t.id].users > 10; }).length || 0 : 0, cap: (S.platform.util || 0) > 1 ? '!' : 0 }; } };
+    badge: function (S) { var bt = S.platform.stats && S.platform.stats.byTier; return { tiers: bt ? S.platform.tiers.filter(function (t) { return t.price > 0 && bt[t.id] && bt[t.id].margin < 0 && bt[t.id].users > 10; }).length || 0 : 0, cap: (S.platform.util || 0) > 1 ? '!' : 0 }; } };
 })();

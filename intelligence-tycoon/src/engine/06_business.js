@@ -100,7 +100,7 @@
     var f = S.founder, fp = 0.9 + f.sk[{ research: 'res', engineer: 'ai', data: 'ai', manage: 'mgmt', sales: 'neg', consult: 'ai' }[f.task] || 'ai'] / 40;
     var roleOf = { research: 'res', engineer: 'sw', data: 'data', sales: 'sales' }[f.task];
     if (roleOf) pw[roleOf] = (pw[roleOf] || 0) + fp;
-    if (f.task === 'research') { pw.ml = (pw.ml || 0) + 0.25; pw.hw = (pw.hw || 0) + 0.25 * f.sk.hw / 30; }
+    S._founderRP = f.task === 'research' ? fp : 0; // the founder is a generalist researcher
     S._sp = pw; S._mgmtF = mgmtF; S._mgrCap = mgrCap;
   };
   IT.staffPower = function (S, role) { return (S._sp && S._sp[role]) || 0; };
@@ -178,7 +178,7 @@
     var computeRP = IT.sum(S.systems.filter(function (s) { return s.assign === 'research' && IT.sysUsable(S, s); }), function (s) { return Math.sqrt(IT.sysFlops(S, s, 'fp16') / 1e15) * 3; });
     S.projects.slice().forEach(function (p) {
       if (p.paused) return;
-      var pw = IT.staffPower(S, p.role) || (p.role !== 'res' ? IT.staffPower(S, 'res') * 0.3 : 0);
+      var pw = IT.staffPower(S, p.role) + (p.kind === 'research' && p.role !== 'res' ? (S._founderRP || 0) * 0.8 + IT.staffPower(S, 'res') * 0.25 : 0);
       if (p.role === 'hpc' && !IT.staffPower(S, 'hpc')) pw = IT.staffPower(S, 'hw') * 0.5 + IT.staffPower(S, 'res') * 0.2;
       var share = pw * p.prio / Math.max(1, byRole[p.role]);
       var rate = share * (p.kind === 'research' ? rpMult : 1) * (p.mode ? IT.devModes[p.mode].speed : 1);
@@ -287,9 +287,11 @@
       var o = { id: IT.uid(S, 'k'), kind: kd.k, name: name, client: IT.pick(S, ['Brightbank', 'MediCore', 'Logistix', 'Gemeente Noordstad', 'RetailHub', 'Telcon', 'Insura', 'EduNet', 'AgriData', 'Shipwise', 'NovaPharma', 'CityGrid']), expires: S.day + 30, deadline: 0, pay: 0, pen: 0 };
       if (kd.k === 'model') {
         var cat = catFor[name] || 'lang';
-        var bs = best ? (IT.scoreFor(S, best.skills[cat], cat) || 0) : 25;
+        // clients judge on a task-appropriate benchmark generation, not on the frontier one
+        var gen = IT.clamp(Math.round(IT.rrange(S, -0.4, 0.9) + Math.log10(scale) * 0.8 + (y - 2012) * 0.12), 0, IT.benchGen(S, cat));
+        var bs = best ? (IT.scoreFor(S, best.skills[cat], cat, gen) || 0) : 25;
         var req = IT.clamp(Math.round(bs + IT.rrange(S, -15, 22)), 15, 97);
-        o.cat = cat; o.req = req; o.deadline = IT.rint(S, 40, 150); o.pay = Math.round(1200 * mag * (1 + req / 50)); o.pen = Math.round(o.pay * 0.3);
+        o.cat = cat; o.req = req; o.gen = gen; o.deadline = IT.rint(S, 40, 150); o.pay = Math.round(1200 * mag * (1 + req / 50)); o.pen = Math.round(o.pay * 0.3);
         if (cat === 'vision') o.pay = Math.round(o.pay * 1.3);
       } else if (kd.k === 'data') {
         o.dom = IT.pick(S, ['text', 'code', 'science', 'business', 'multi']); o.tokens = Math.round(2e8 * Math.pow(10, 0.18 * (y - 2012)) * (0.5 + IT.rnd(S))); o.q = IT.clamp(0.55 + IT.rnd(S) * 0.3, 0.5, 0.9);
@@ -298,13 +300,13 @@
         o.tflops = Math.round(4 * Math.pow(10, 0.3 * (y - 2012)) * (0.5 + IT.rnd(S) * 2)); o.days = IT.rint(S, 20, 120);
         o.pay = Math.round(o.tflops * o.days * 0.06 * (1 + (S.world.cloudIdx || 1)) / Math.pow(1.25, y - 2012) * 3); o.deadline = 14; o.pen = Math.round(o.pay * 0.4);
       } else if (kd.k === 'optimize') {
-        o.cat = 'general'; var bs2 = best ? IT.scoreFor(S, best.skills.general, 'general') || 0 : 20; o.req = IT.clamp(Math.round(bs2 - IT.rrange(S, 5, 25)), 10, 90);
+        o.cat = 'general'; o.gen = Math.max(0, IT.benchGen(S, 'general') - 1); var bs2 = best ? IT.scoreFor(S, best.skills.general, 'general', o.gen) || 0 : 20; o.req = IT.clamp(Math.round(bs2 - IT.rrange(S, 5, 25)), 10, 90);
         o.maxCost = best ? +((best.econ || IT.modelEcon(S, best)).costPerM * IT.rrange(S, 0.25, 0.7)).toPrecision(2) : 1;
         o.deadline = IT.rint(S, 40, 120); o.pay = Math.round(2500 * mag); o.pen = Math.round(o.pay * 0.3);
       } else if (kd.k === 'consult') {
         o.days = IT.rint(S, 5, 20); o.pay = Math.round(o.days * 260 * (1 + S.founder.sk.ai / 40) * Math.pow(1.03, y - 2012)); o.deadline = o.days + 30; o.pen = 0;
       } else {
-        o.cat = 'reliab'; var bs3 = best ? IT.scoreFor(S, best.skills.reliab, 'reliab') || 0 : 20; o.req = IT.clamp(Math.round(bs3 + IT.rrange(S, -10, 10)), 20, 95);
+        o.cat = 'reliab'; o.gen = Math.max(0, IT.benchGen(S, 'reliab') - 1); var bs3 = best ? IT.scoreFor(S, best.skills.reliab, 'reliab', o.gen) || 0 : 20; o.req = IT.clamp(Math.round(bs3 + IT.rrange(S, -10, 10)), 20, 95);
         o.months = IT.rint(S, 6, 36); o.monthly = Math.round(8000 * mag * (name === 'Overheidsopdracht' ? 2 : 1)); o.pay = o.monthly; o.deadline = 60; o.pen = Math.round(o.monthly * 3);
         o.needSec = name === 'Overheidsopdracht' ? 3 : 0;
       }
@@ -322,8 +324,8 @@
     return { ok: true };
   };
   IT.contractEligible = function (S, o) {
-    if (o.kind === 'model' || o.kind === 'enterprise') return S.models.filter(function (m) { return (m.status === 'ready' || m.status === 'released') && (IT.scoreFor(S, m.skills[o.cat], o.cat) || 0) >= o.req; });
-    if (o.kind === 'optimize') return S.models.filter(function (m) { return (m.status === 'ready' || m.status === 'released') && (IT.scoreFor(S, m.skills.general, 'general') || 0) >= o.req && (m.econ || IT.modelEcon(S, m)).costPerM <= o.maxCost; });
+    if (o.kind === 'model' || o.kind === 'enterprise') return S.models.filter(function (m) { return (m.status === 'ready' || m.status === 'released') && m.skills && (IT.scoreFor(S, m.skills[o.cat], o.cat, o.gen) || 0) >= o.req; });
+    if (o.kind === 'optimize') return S.models.filter(function (m) { return (m.status === 'ready' || m.status === 'released') && m.skills && (IT.scoreFor(S, m.skills.general, 'general', o.gen) || 0) >= o.req && (m.econ || IT.modelEcon(S, m)).costPerM <= o.maxCost; });
     if (o.kind === 'data') return S.datasets.filter(function (d) { return !d.busy && d.dom === o.dom && d.tokens >= o.tokens && d.q >= o.q; });
     if (o.kind === 'compute') return S.systems.filter(function (s) { return s.assign === 'idle' && IT.sysUsable(S, s); });
     return [];
@@ -436,7 +438,7 @@
     var f = S.fin;
     if (S.cash < 0) {
       f.negDays = (f.negDays || 0) + 1;
-      IT.spend(S, 'interest', -S.cash * 0.18 / 365);
+      if (!S.flags.noBankrupt || S.cash > -1e8) IT.spend(S, 'interest', -S.cash * 0.18 / 365);
       if (f.negDays === 1) IT.alert(S, 'Negatief saldo! Activeer het noodplan of zoek financiering.', 'bad');
       var lim = { casual: 120, normal: 60, realistic: 40, hardcore: 25 }[S.diffName] || 60;
       if (S.diffName === 'custom') lim = 60;
@@ -632,7 +634,7 @@
       var tot = IT.sum(Object.values(c.users || {}));
       var t = S.platform.tiers.find(function (x) { return x.price > 0; }) || S.platform.tiers[0];
       if (t) D.segments.forEach(function (sg) { S.platform.aware[sg.id] = Math.min(0.98, (S.platform.aware[sg.id] || 0) + 0.15); });
-      c.dead = true; c.integrated = true;
+      c.dead = true; c.integrated = true; c.users = {}; S._coCache = null;
       IT.news(S, S.company.name + ' integreert ' + c.name + ': ' + IT.fmtNum(tot) + ' gebruikers migreren.', 'good');
     } else IT.news(S, S.company.name + ' neemt ' + c.name + ' over voor ' + IT.eur(price) + '. Het wordt een dochterbedrijf.', 'good');
     S.staff.forEach(function (e) { e.morale = Math.max(0, e.morale - 3); });

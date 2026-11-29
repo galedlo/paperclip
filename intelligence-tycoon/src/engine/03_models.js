@@ -295,7 +295,7 @@
       id: IT.uid(S, 'm'), owner: 'player', name: d.name, version: d.version || '1', arch: d.arch, design: JSON.parse(JSON.stringify(d)),
       params: est.params, active: est.active, ctx: d.ctx, mods: (d.mods || ['text']).slice(), status: 'training', created: S.day,
       quant: d.quant || 'none', kvPerTok: est.st.kvPerTok, ctxCost: est.st.ctxCost, speedMul: 1, reason: false, sft: false, pref: false,
-      imageGen: !!est.st.arch.imageGen, contam: est.mix.con, dataQ: est.mix.q, mixSnap: est.mix.mix, tokens: est.tokens, series: d.name, post: [], stable: true
+      imageGen: !!est.st.arch.imageGen, trainCfg: { par: JSON.parse(JSON.stringify(t.par || {})), accum: t.accum, ckptAct: t.ckptAct, mixed: t.mixed, opt: t.opt, batch: t.batch, lr: t.lr, sched: t.sched, clip: t.clip, ckptEvery: t.ckptEvery, offload: t.offload }, contam: est.mix.con, dataQ: est.mix.q, mixSnap: est.mix.mix, tokens: est.tokens, series: d.name, post: [], stable: true
     };
     var job = {
       id: IT.uid(S, 'j'), kind: 'pretrain', model: m.id, cfg: JSON.parse(JSON.stringify(t)), design: m.design, done: 0, total: est.flops, status: 'queued',
@@ -480,14 +480,14 @@
       var draft = S.models.find(function (x) { return x.id === o.other; });
       if (!draft || draft.params > m.params * 0.25) return { ok: false, msg: 'Kies een draft-model van maximaal 25% van de grootte.' };
     }
-    var cfg = JSON.parse(JSON.stringify(o.cfg || IT.defaultTrain(S)));
+    var cfg = Object.assign(IT.defaultTrain(S), JSON.parse(JSON.stringify(o.cfg || (kind !== 'distill' && m.trainCfg) || {})));
     cfg.systems = o.systems || cfg.systems || []; cfg.cloud = o.cloud || cfg.cloud; cfg.epochs = 1; cfg.datasets = dsIds;
     if (kind === 'qlora' || kind === 'lora') { cfg.offload = false; }
     var nm = {
       id: IT.uid(S, 'm'), owner: 'player', name: kind === 'distill' ? (o.name || m.name + ' Mini') : m.name, version: kind === 'distill' ? '1' : IT.bumpVersion(S, m),
       arch: nd.arch, design: nd, params: newParams, active: newActive, ctx: nd.ctx, mods: (nd.mods || m.mods).slice(), status: 'training', created: S.day,
       quant: kind === 'quant' ? (o.quant || 'int8') : m.quant, kvPerTok: m.kvPerTok, ctxCost: m.ctxCost, speedMul: m.speedMul, reason: m.reason, sft: m.sft, pref: m.pref,
-      imageGen: m.imageGen, contam: m.contam, dataQ: m.dataQ, mixSnap: m.mixSnap, tokens: m.tokens, series: m.series, post: m.post.concat([kind]), parent: m.id, skills: JSON.parse(JSON.stringify(m.skills)), stable: kind !== 'rl' || !!o.stable
+      imageGen: m.imageGen, contam: m.contam, dataQ: m.dataQ, mixSnap: m.mixSnap, tokens: m.tokens, series: m.series, post: m.post.concat([kind]), parent: m.id, trainCfg: m.trainCfg, skills: JSON.parse(JSON.stringify(m.skills)), stable: kind !== 'rl' || !!o.stable
     };
     if (kind === 'distill') { var s2 = IT.designStats(S, nd); nm.kvPerTok = s2.kvPerTok; nm.ctxCost = s2.ctxCost; nm.post = ['distill']; nm.speedMul = 1; nm.quant = 'none'; }
     var job = { id: IT.uid(S, 'j'), kind: kind, model: nm.id, src: m.id, opts: JSON.parse(JSON.stringify(o)), cfg: cfg, design: kind === 'qlora' ? Object.assign({}, nd, { prec: 'fp16' }) : nd, tokens: tokens, mix: mix, done: 0, total: flops, status: 'queued', ckpt: 0, ckptDay: S.day, cost: 0, loss: [] };
